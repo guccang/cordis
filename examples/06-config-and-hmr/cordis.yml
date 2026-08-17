@@ -1,0 +1,12 @@
+- id: timer
+  name: ../../packages/timer/src/index.ts
+- id: hmr
+  name: ../../packages/hmr/src/index.ts
+  config:
+    root:
+      - .
+    debounce: 80
+- id: demo
+  name: ./plugin.ts
+  config:
+    label: yaml
