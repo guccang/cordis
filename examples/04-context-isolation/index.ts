@@ -9,6 +9,7 @@ import { section, success } from '../shared.ts'
  * - 不同 isolate label 对应不同的服务命名空间。
  * - 复用同一个 Symbol label，可以让多个 Context 共享同一服务。
  * - 以 Service 实例作为事件 thisArg 时，事件也会按隔离域过滤。
+ * 多租户产品的 Context 组织方式和安全边界见同目录 README.md。
  */
 interface CacheValue {
   /** 标记这个缓存实例属于哪个租户。 */

@@ -7,6 +7,7 @@ import { section, sleep, success } from '../shared.ts'
  *
  * Cordis 不要求手工排序所有插件。consumer 声明 `database` 依赖后，
  * 它会保持 PENDING，直到 provider 存在且 `Service.init` 完成。
+ * 数据库、缓存等真实基础设施的接入方式见同目录 README.md。
  */
 class DatabaseService extends Service {
   /** 用于观察异步初始化是否已经结束。 */

@@ -10,6 +10,19 @@
 4. `main()` 按执行顺序演示 API，关键断言前解释“为什么这样验证”。
 5. 结尾销毁根 Fiber，示范测试结束时应如何清理资源。
 
+每个案例目录还提供一份产品落地文档，严格分为“问题、方案、案例”三部分。建议先根据产品问题选择案例，阅读落地文档后再进入 `index.ts`。
+
+## 从产品问题选择案例
+
+| 你的产品问题 | 推荐案例 | 可以得到什么 |
+| --- | --- | --- |
+| 功能关闭或热更新后，旧监听器、连接仍在运行 | [01 插件生命周期](./01-plugin-lifecycle/README.md) | 给动态功能建立统一资源所有权边界 |
+| 一个事件系统无法同时满足通知、聚合、校验和中间件 | [02 事件模式](./02-event-modes/README.md) | 为每类业务流程选择明确的执行与错误语义 |
+| 数据库等基础服务未就绪，业务就开始接收请求 | [03 服务注入](./03-service-injection/README.md) | 让 consumer 自动跟随 provider 的可用状态 |
+| 多租户之间服务、配置或事件可能串租户 | [04 Context 隔离](./04-context-isolation/README.md) | 默认隔离租户资源，并允许受控共享 |
+| 用户退出或模块下线后，轮询和重试仍在执行 | [05 生命周期定时器](./05-managed-timers/README.md) | 让后台任务随所属产品模块一起停止 |
+| 规则更新需要重启，错误发布会让当前逻辑不可用 | [06 配置与 HMR](./06-config-and-hmr/README.md) | 配置化启停、热替换、失败回滚和恢复 |
+
 ## 准备环境
 
 仓库使用 Node.js 24+ 和 Yarn 4：
@@ -40,11 +53,15 @@ node --expose-internals --import tsx --import @cordisjs/unyaml examples/01-plugi
 
 重点函数：`Context.plugin()`、`Context.effect()`、`Fiber.dispose()`。
 
+产品应用：[可插拔业务模块安全下线](./01-plugin-lifecycle/README.md)。
+
 ### 02 - 事件派发模式
 
 用途：选择适合通知、并行任务、短路查询或中间件的派发方式。
 
 重点函数：`emit()`、`parallel()`、`serial()`、`bail()`、`waterfall()`。
+
+产品应用：[为产品流程选择正确的事件语义](./02-event-modes/README.md)。
 
 ### 03 - 服务延迟注入
 
@@ -52,11 +69,15 @@ node --expose-internals --import tsx --import @cordisjs/unyaml examples/01-plugi
 
 重点函数：`Context.inject()`、`Service.init`、provider Fiber 的 `dispose()`。
 
+产品应用：[异步基础设施就绪后再启动业务](./03-service-injection/README.md)。
+
 ### 04 - Context 隔离
 
 用途：模拟多租户独立服务、显式共享服务，以及带作用域的服务事件。
 
 重点函数：`Context.isolate()`、`Context.provide()`、带 thisArg 的 `emit()`。
+
+产品应用：[多租户资源隔离与受控共享](./04-context-isolation/README.md)。
 
 ### 05 - 生命周期定时器
 
@@ -64,11 +85,15 @@ node --expose-internals --import tsx --import @cordisjs/unyaml examples/01-plugi
 
 重点函数：`timeout()`、`interval()`、`debounce()` 和它们的 disposer。
 
+产品应用：[防止已下线功能继续执行后台任务](./05-managed-timers/README.md)。
+
 ### 06 - 配置与 HMR
 
 用途：观察 YAML 配置树、Include patch、动态禁用、热替换和错误回滚。
 
 重点函数：`Loader.create()`、`Entry.update()`、`waitFor()` 和 HMR reload 流程。
+
+产品应用：[不中断进程地更新业务规则](./06-config-and-hmr/README.md)。
 
 ## 类型检查
 

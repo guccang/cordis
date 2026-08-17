@@ -16,6 +16,7 @@ import { section, sleep, success, waitFor } from '../shared.ts'
  * 5. 文件修复后能够再次热更新，不需要重启进程。
  *
  * 注意：HMR 依赖 Node 模块加载缓存，本案例必须带 `--expose-internals` 运行。
+ * 规则平台的应用方式、生产安全边界和发布建议见同目录 README.md。
  */
 declare module 'cordis' {
   interface Events {

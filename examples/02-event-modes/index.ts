@@ -11,6 +11,7 @@ import { section, sleep, success } from '../shared.ts'
  * - `serial` 顺序等待，遇到有效返回值后停止。
  * - `bail` 是同步短路版本。
  * - `waterfall` 通过 `next()` 组成中间件调用链。
+ * 产品事件的选择方法和应用示例见同目录 README.md。
  */
 declare module 'cordis' {
   interface Events {

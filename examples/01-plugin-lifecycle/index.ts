@@ -12,6 +12,7 @@ import { section, success } from '../shared.ts'
  * 4. dispose 是幂等操作，可以安全地重复调用。
  *
  * 预期结果：父插件销毁后，只有注册在根 Context 上的监听器仍然存在。
+ * 产品问题、接入方式和验收建议见同目录 README.md。
  */
 declare module 'cordis' {
   interface Events {

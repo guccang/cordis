@@ -11,6 +11,7 @@ import { section, success } from '../shared.ts'
  *
  * 本案例使用很短的真实时间，便于直接通过 `tsx` 运行。正式单元测试通常
  * 应使用 Vitest fake timers，避免让测试速度依赖机器计时精度。
+ * 轮询、心跳和延迟重试的产品应用见同目录 README.md。
  */
 
 /**
