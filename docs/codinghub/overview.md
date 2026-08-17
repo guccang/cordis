@@ -22,6 +22,7 @@ Cordis 是一个**元框架（Meta-Framework）**，用于构建现代 JavaScrip
 | 测试 | Vitest（`forks` 进程池，`--expose-internals` + `tsx` + `unyaml`） | `vitest.config.ts` |
 | 代码校验 | ESLint（`@cordisjs/eslint-config`） | `package.json` |
 | 配置 Schema | Standard Schema（`@standard-schema/spec`）+ Schemastery | `packages/core/package.json`、`packages/hmr/src/index.ts` |
+| 共享工具库 | cosmokit（`Dict`/`Time`/`deepEqual` 等跨包工具） | 各包 `package.json` 的 `dependencies` |
 
 ## 目录职责
 
@@ -36,7 +37,7 @@ Cordis 是一个**元框架（Meta-Framework）**，用于构建现代 JavaScrip
 | `packages/hmr` | `@cordisjs/plugin-hmr` | 模块热替换：监听文件变化并局部/整体重载插件 | `src/index.ts`、`src/error.ts` |
 | `packages/timer` | `@cordisjs/plugin-timer` | 定时器服务（timeout/interval/throttle/debounce） | `src/index.ts` |
 | `packages/logger-console` | `@cordisjs/plugin-logger-console` | 控制台日志导出器（Node / 浏览器双实现） | `src/index.ts`、`src/browser.ts`、`src/shared.ts` |
-| `packages/create` | `create-cordis` | 脚手架 CLI：下载模板、生成应用 | `src/index.ts`、`src/bin.ts` |
+| `packages/create` | `create-cordis` | 脚手架 CLI（纯 CLI，不依赖 `cordis`）：下载模板、生成应用 | `src/index.ts`、`src/bin.ts` |
 | `packages/utils` | `@cordisjs/utils`（private） | 内部工具（`List<T>`） | `src/index.ts` |
 
 `external/*` workspace 在 `package.json` 中声明，但仓库内不存在 `external/` 目录（`/external` 已被 `.gitignore` 忽略）。它与 `loader.builtins`、`cordis:` 导入协议（见 `packages/loader/src/config/tree.ts` 的 `import()`）相关，具体用途**待确认**。

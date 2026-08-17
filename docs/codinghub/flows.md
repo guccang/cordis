@@ -43,12 +43,15 @@ sequenceDiagram
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> LOADING : 注入就绪，_reload()
+    PENDING --> LOADING : 依赖就绪，_reload() 开始
     LOADING --> ACTIVE : 执行成功且 epoch 未变
-    LOADING --> FAILED : 执行抛错
-    ACTIVE --> UNLOADING : 依赖变化或 dispose
+    LOADING --> UNLOADING : 执行失败或执行期间 epoch 变化
+    ACTIVE --> UNLOADING : 依赖移除或 dispose，_unload() 开始
+    UNLOADING --> PENDING : 卸载完成（epoch 仍为 INACTIVE）
+    UNLOADING --> FAILED : 卸载后保留 _error
     UNLOADING --> LOADING : epoch 重新就绪
     PENDING --> DISPOSED : uid 置空
+    LOADING --> DISPOSED : uid 置空
     ACTIVE --> DISPOSED : uid 置空
     FAILED --> DISPOSED : uid 置空
     UNLOADING --> DISPOSED : uid 置空
@@ -98,7 +101,7 @@ sequenceDiagram
 
 ## 5. 配置更新与 HMR
 
-配置变更（`Entry.update()`）会触发 Fiber 的 `restart()`（`packages/loader/src/config/entry.ts`）；HMR（`packages/hmr/src/index.ts`）在此基础上进一步处理源文件变化：
+配置变更（`Entry.update()`）会触发 Fiber 的 `restart()`（`packages/loader/src/config/entry.ts`）。`Fiber.update()` 通过 `internal/update` 事件瀑布下发新配置，`Loader` 以全局 `prepend` 监听该事件，把非 `noSave` 的配置改动回写到入口树（`packages/loader/src/index.ts` 中 `ctx.on('internal/update', ...)` → `entry.parent.tree.write()`），从而实现「运行态改配置 → 持久化回 YAML/JSON」。HMR（`packages/hmr/src/index.ts`）在此基础上进一步处理源文件变化：
 
 ```mermaid
 flowchart TD

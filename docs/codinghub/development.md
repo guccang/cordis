@@ -18,10 +18,15 @@
 | `yarn build` | `yakumo esbuild`（转译到各包 `lib/`）+ `yakumo tsc`（仅产出 `.d.ts`） |
 | `yarn build core` | 只构建 `cordis` 核心包（CI 先构建它，再全量构建） |
 | `yarn test` | `yakumo vitest --import tsx` 运行单测 |
+| `yarn test:text` | 单测并输出文本覆盖率 |
 | `yarn test:json` | 单测并输出 JSON 覆盖率（CI 使用） |
 | `yarn test:html` | 单测并输出 HTML 覆盖率 |
 
 构建产物说明：`tsconfig.base.json` 设置 `emitDeclarationOnly: true`、`composite: true`，因此转译交给 esbuild，`tsc` 仅做类型检查与声明生成。`packages/core` 是其余包的依赖，构建顺序上需先构建 core（对应 CI 的「Build (1)」→「Build (2)」）。
+
+## 发布流程
+
+CI（`.github/workflows/build.yml`）在 `push` 到 `main` 分支时执行「Publish」步骤：设置 npm registry 与 provenance 后运行 `yarn yakumo publish`，把各包按版本发布到 npm。发布依赖 GitHub Actions 的 OIDC `id-token: write` 权限做无密钥鉴权；lint / build / test（Node 24 与 26 矩阵）三个 job 并行运行，其中 build 先 `yarn build core` 再全量 `yarn build`。日常开发不直接接触发布，版本号由各包 `package.json` 维护。
 
 ## 测试
 

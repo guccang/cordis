@@ -2,7 +2,7 @@
 
 ## 模块边界
 
-Cordis 采用「核心 + 插件」的分层结构：`packages/core` 提供运行时原语，其余包以插件形态复用这些原语，插件之间只通过 `peerDependencies` 与公开的服务/事件协作，不形成硬依赖链以外的耦合。
+Cordis 采用「核心 + 插件」的分层结构：`packages/core` 提供运行时原语，其余包以插件形态复用这些原语，插件之间只通过 `peerDependencies` 与公开的服务/事件协作，不形成硬依赖链以外的耦合。此外除 `create-cordis` 外的几乎所有包都共同依赖工具库 cosmokit（`Dict`/`Time`/`deepEqual` 等），但 cosmokit 不参与 cordis 自身的运行时抽象。
 
 依赖方向（箭头从依赖方指向被依赖方）：
 
@@ -33,6 +33,7 @@ flowchart TD
 要点：
 
 - 依赖严格单向：除 `create-cordis`（纯 CLI，只依赖通用 npm 包）外，所有包最终都依赖 `cordis`；`cordis` 本身不依赖任何 `@cordisjs/plugin-*` 包——`@cordisjs/plugin-loader` 与 `@cordisjs/plugin-include` 只是它的**可选** `peerDependencies`（见 `packages/core/package.json`）。
+- `@cordisjs/plugin-group` 是极薄的一层：其源码仅重导出 `@cordisjs/plugin-loader` 的 `Group`（`packages/group/src/index.ts`），把「配置数组 → 一组插件」作为独立可安装包发布。
 - 各插件通过 TypeScript 的声明合并（`declare module 'cordis'`）扩展 `Context`/`Events`/`Fiber` 等类型，例如 `packages/loader/src/index.ts`、`packages/include/src/index.ts`、`packages/hmr/src/index.ts`。
 - 跨包能力通过「服务名 + 事件名」字符串约定连接（如 `loader` 服务、`internal/update` 事件），不存在编译期循环依赖。
 
@@ -177,6 +178,8 @@ classDiagram
 | `Realm`/`LocalRealm`/`GlobalRealm` | `isolate.ts` | 服务隔离：为同一服务名在不同入口/共享标签下生成不同的 `symbol`，写入 `Context.isolate` 映射。 |
 
 `Loader`（`packages/loader/src/index.ts`）继承 `EntryTree`，通过 `ModuleLoader.fromInternal()`（`packages/loader/src/internal.ts`）访问 Node 内部 ESM 加载器（`--expose-internals`），并负责 `CORDIS_SHARED` 环境变量解析（跨进程共享启动数据）、`internal/update` 时回写配置等。
+
+`EntryTree.import()` 对 `cordis:` 前缀的名称从 `loader.builtins` 取值（`packages/loader/src/config/tree.ts`），而 `builtins` 在 `Loader` 中默认是空对象（`packages/loader/src/index.ts`）——它是供外部（如 `external/*` workspace）注入内置插件的扩展点，仓库内当前无任何填充，具体用法**待确认**。
 
 ## 文档导航
 
