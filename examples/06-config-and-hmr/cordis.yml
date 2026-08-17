@@ -1,12 +1,17 @@
+# 实例用途：由 Include 读取的最小 Cordis 配置树。
+# timer 是 hmr 的必要依赖；hmr 监听当前配置目录；demo 是被热替换的插件。
 - id: timer
   name: ../../packages/timer/src/index.ts
 - id: hmr
   name: ../../packages/hmr/src/index.ts
   config:
+    # “.” 相对于本 cordis.yml 所在目录。
     root:
       - .
+    # 把短时间内的多次保存合并成一次 reload。
     debounce: 80
 - id: demo
   name: ./plugin.ts
   config:
+    # index.ts 中的 Include patch 会把 yaml 改成 patched。
     label: yaml

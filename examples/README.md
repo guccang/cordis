@@ -2,6 +2,14 @@
 
 这里包含 6 个可以直接运行的案例。每个案例都使用 `node:assert` 验证结果，因此既是演示程序，也是轻量级测试。
 
+每个入口文件都按同一方式组织：
+
+1. 文件顶部说明实例用途、学习目标和预期结果。
+2. `declare module 'cordis'` 展示如何扩展 Context 和 Events 类型。
+3. 关键类与函数使用 JSDoc 解释参数、返回值和生命周期含义。
+4. `main()` 按执行顺序演示 API，关键断言前解释“为什么这样验证”。
+5. 结尾销毁根 Fiber，示范测试结束时应如何清理资源。
+
 ## 准备环境
 
 仓库使用 Node.js 24+ 和 Yarn 4：
@@ -26,12 +34,41 @@ node --expose-internals --import tsx --import @cordisjs/unyaml examples/01-plugi
 
 ## 案例列表
 
-1. `01-plugin-lifecycle`：插件、嵌套 Fiber、effect 和自动清理。
-2. `02-event-modes`：`emit`、`parallel`、`serial`、`bail`、`waterfall`。
-3. `03-service-injection`：服务延迟注入和 `Service.init`。
-4. `04-context-isolation`：独立/共享服务域和隔离事件。
-5. `05-managed-timers`：与 Context 生命周期绑定的定时器。
-6. `06-config-and-hmr`：YAML、patch、配置禁用、HMR 和错误回滚。
+### 01 - 插件生命周期
+
+用途：学习父子 Fiber 的所有权，以及事件监听器和 effect disposer 如何自动回收。
+
+重点函数：`Context.plugin()`、`Context.effect()`、`Fiber.dispose()`。
+
+### 02 - 事件派发模式
+
+用途：选择适合通知、并行任务、短路查询或中间件的派发方式。
+
+重点函数：`emit()`、`parallel()`、`serial()`、`bail()`、`waterfall()`。
+
+### 03 - 服务延迟注入
+
+用途：模拟数据库等异步 provider 尚未就绪时，consumer 自动等待的过程。
+
+重点函数：`Context.inject()`、`Service.init`、provider Fiber 的 `dispose()`。
+
+### 04 - Context 隔离
+
+用途：模拟多租户独立服务、显式共享服务，以及带作用域的服务事件。
+
+重点函数：`Context.isolate()`、`Context.provide()`、带 thisArg 的 `emit()`。
+
+### 05 - 生命周期定时器
+
+用途：避免插件卸载后 timeout、interval 或 debounce 回调继续执行。
+
+重点函数：`timeout()`、`interval()`、`debounce()` 和它们的 disposer。
+
+### 06 - 配置与 HMR
+
+用途：观察 YAML 配置树、Include patch、动态禁用、热替换和错误回滚。
+
+重点函数：`Loader.create()`、`Entry.update()`、`waitFor()` 和 HMR reload 流程。
 
 ## 类型检查
 
