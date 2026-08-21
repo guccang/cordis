@@ -96,6 +96,9 @@ node --expose-internals --import tsx --import @cordisjs/unyaml examples/08-blog/
 
 ```powershell
 corepack yarn example:blog
+
+# 等价的直接启动命令；start.ts 会自行注册 YAML 模块加载器
+node --expose-internals --import tsx examples/08-blog/start.ts
 ```
 
 默认地址是 `http://127.0.0.1:3000`。应用运行期间直接保存 `cordis.yml` 即可改变部署行为，例如：

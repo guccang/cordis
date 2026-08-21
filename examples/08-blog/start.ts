@@ -1,3 +1,6 @@
+// HMR 的本地化资源使用 .yml。由启动入口主动注册加载器，调用者只需
+// `--import tsx`，不必再记住额外的 `--import @cordisjs/unyaml` 参数。
+import '@cordisjs/unyaml'
 import { Context } from 'cordis'
 import Loader from '../../packages/loader/src/index.ts'
 import type {} from '../../packages/hmr/src/index.ts'
@@ -14,7 +17,7 @@ import type {} from '../../packages/hmr/src/index.ts'
  *
  * 运行:
  *
- *   node --expose-internals --import tsx --import @cordisjs/unyaml examples/08-blog/start.ts
+ *   node --expose-internals --import tsx examples/08-blog/start.ts
  */
 const root = new Context()
 
@@ -35,6 +38,9 @@ root.on('hmr/change', (url) => {
 // Loader 负责插件配置树，Include 读取 cordis.yml，HMR 则监听该配置文件。
 // baseUrl 使用 start.ts 的 URL，因此无论从哪个工作目录启动都能找到配置。
 const loaderFiber = await root.plugin(Loader, { baseUrl: import.meta.url })
+if (!root.loader.internal) {
+  throw new Error('HMR 需要 Node 内部模块接口：请使用 --expose-internals 运行 start.ts')
+}
 await root.loader.create({
   name: '../../packages/include/src/index.ts',
   config: { path: './cordis.yml', enableLogs: true },
@@ -47,7 +53,7 @@ while (!root.hmr && Date.now() < hmrDeadline) {
   await new Promise(resolve => setTimeout(resolve, 50))
 }
 if (!root.hmr) {
-  throw new Error('HMR 未启动：请使用 --expose-internals 运行 start.ts')
+  throw new Error('HMR 插件加载失败：请检查 cordis.yml 与上方加载日志')
 }
 
 // API key 仍然只来自环境变量，不写入可提交的 cordis.yml。AI consumer
