@@ -141,6 +141,9 @@ export class BlogService extends Service {
   }
 }
 
+/** Loader 从配置文件加载模块时使用的默认插件导出。 */
+export default BlogService
+
 /** 从完整博客中剥离正文,得到事件使用的元数据。 */
 function meta(blog: Blog): BlogMeta {
   const { content, ...rest } = blog

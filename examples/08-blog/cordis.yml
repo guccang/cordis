@@ -1,0 +1,35 @@
+# 08-blog 的应用配置。
+#
+# 保存本文件后，HMR 会比较每个稳定 id 的配置，只重启配置发生变化的
+# 插件。例如修改 web-ui.port 只会重启 HTTP consumer，不会销毁存储数据。
+
+- id: timer
+  name: ../../packages/timer/src/index.ts
+
+- id: hmr
+  name: ../../packages/hmr/src/index.ts
+  config:
+    # 监听应用配置与业务源码；data/ 是运行数据，不能作为源码热更新。
+    root:
+      - cordis.yml
+      - src
+    ignored:
+      - "**/node_modules"
+      - "**/.*"
+      - data
+    debounce: 100
+
+- id: blog-service
+  name: ./src/service/blog.ts
+
+- id: blog-store
+  name: ./src/providers/filesystem.ts
+  config:
+    # 相对路径以 cordis.yml 所在目录为基准，而不是启动命令的 cwd。
+    dir: ./data/blogs
+
+- id: web-ui
+  name: ./src/consumers/web-ui.ts
+  config:
+    host: 127.0.0.1
+    port: 3000

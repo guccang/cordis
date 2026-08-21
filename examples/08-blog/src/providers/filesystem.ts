@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Context, Service } from 'cordis'
 import type { Blog } from '../service/blog.ts'
 import { BlogStore } from '../service/blog-store.ts'
@@ -20,23 +21,33 @@ let tmpCounter = 0
  * 用法:`root.plugin(FsBlogStore, { dir: './blogs' })`。
  */
 export class FsBlogStore extends BlogStore {
+  private dir: string
+
   constructor(
     ctx: Context,
-    private config: Config,
+    config: Config,
   ) {
     super(ctx)
+    // Loader/Include 会把 ctx.baseUrl 设置为配置文件所在目录。这样配置中的
+    // `./data/blogs` 不依赖启动命令的 cwd；直接编程注册时仍支持绝对路径，
+    // 没有 baseUrl 的普通 Context 则沿用 Node 的 cwd 解析规则。
+    this.dir = isAbsolute(config.dir)
+      ? config.dir
+      : ctx.baseUrl
+        ? fileURLToPath(new URL(config.dir, ctx.baseUrl))
+        : resolve(config.dir)
   }
 
   /** 目录不存在时创建;初始化完成前 blog 服务保持等待。 */
   async [Service.init]() {
-    await mkdir(this.config.dir, { recursive: true })
+    await mkdir(this.dir, { recursive: true })
   }
 
   private fileOf(title: string): string {
     if (/[/\\]/.test(title)) {
       throw new Error('FsBlogStore: 标题不能包含路径分隔符')
     }
-    return join(this.config.dir, `${title}.md`)
+    return join(this.dir, `${title}.md`)
   }
 
   private async readFile(title: string, file: string): Promise<Blog | undefined> {
@@ -58,11 +69,11 @@ export class FsBlogStore extends BlogStore {
   }
 
   async list(): Promise<Blog[]> {
-    const files = await readdir(this.config.dir)
+    const files = await readdir(this.dir)
     const blogs: Blog[] = []
     for (const file of files) {
       if (!file.endsWith('.md')) continue
-      const blog = await this.readFile(file.slice(0, -3), join(this.config.dir, file))
+      const blog = await this.readFile(file.slice(0, -3), join(this.dir, file))
       if (blog) blogs.push(blog)
     }
     return blogs
@@ -92,3 +103,6 @@ export class FsBlogStore extends BlogStore {
     }
   }
 }
+
+/** Loader 从配置文件加载模块时使用的默认插件导出。 */
+export default FsBlogStore

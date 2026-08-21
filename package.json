@@ -14,6 +14,7 @@
     "yakumo": "node --expose-internals --import tsx --import @cordisjs/unyaml node_modules/yakumo/lib/cli.js",
     "build": "yarn yakumo esbuild && yarn yakumo tsc",
     "examples": "node --expose-internals --import tsx --import @cordisjs/unyaml examples/run-all.ts",
+    "example:blog": "node --expose-internals --import tsx --import @cordisjs/unyaml examples/08-blog/start.ts",
     "examples:check": "tsc -p examples/tsconfig.json --noEmit",
     "test": "yarn yakumo vitest --import tsx",
     "test:text": "shx rm -rf coverage && yarn test --coverage --coverage.reporter text",
