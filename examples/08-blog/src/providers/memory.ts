@@ -1,4 +1,5 @@
-import { Blog, BlogStore } from '../service/blog.ts'
+import type { Blog } from '../service/blog.ts'
+import { BlogStore } from '../service/blog-store.ts'
 
 /**
  * 内存存储:进程退出即丢失,适合测试和演示。

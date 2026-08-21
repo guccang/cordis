@@ -1,7 +1,8 @@
 import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Context, Service } from 'cordis'
-import { Blog, BlogStore } from '../service/blog.ts'
+import type { Blog } from '../service/blog.ts'
+import { BlogStore } from '../service/blog-store.ts'
 
 export interface Config {
   /** 博客目录;每篇博客保存为 `<title>.md`。 */

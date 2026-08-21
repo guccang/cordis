@@ -1,4 +1,5 @@
 import { Context, Service } from 'cordis'
+import { BlogStore } from './blog-store.ts'
 
 /**
  * 博客元数据。hook 事件只携带元数据,绝不携带正文——
@@ -19,7 +20,6 @@ export interface Blog extends BlogMeta {
 declare module 'cordis' {
   interface Context {
     blog: BlogService
-    'blog-store': BlogStore
   }
 
   interface Events {
@@ -32,23 +32,6 @@ declare module 'cordis' {
     /** 博客被打开阅读后触发(对应 go_blog 的 page.opened)。 */
     'blog/opened'(meta: BlogMeta): void
   }
-}
-
-/**
- * 博客存储提供者。blog 服务只面向这个抽象编程,
- * 内存、文件系统、SQLite 等实现都以插件形式注册到 `blog-store` 服务名。
- * 存储是唯一事实来源:BlogService 自身不缓存任何正文。
- */
-export abstract class BlogStore extends Service {
-  constructor(ctx: Context) {
-    super(ctx, 'blog-store')
-  }
-
-  abstract list(): Promise<Blog[]>
-  abstract get(title: string): Promise<Blog | undefined>
-  abstract save(blog: Blog): Promise<void>
-  /** @returns 是否确实删除了一篇存在的博客。 */
-  abstract remove(title: string): Promise<boolean>
 }
 
 /**

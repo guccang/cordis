@@ -17,7 +17,8 @@
 08-blog/
 ├── src/
 │   ├── service/
-│   │   └── blog.ts          # 领域模型、BlogStore 抽象、BlogService
+│   │   ├── blog-store.ts    # BlogStore 存储能力定义
+│   │   └── blog.ts          # 领域模型、事件与 BlogService
 │   ├── providers/
 │   │   ├── memory.ts        # 测试/演示存储
 │   │   └── filesystem.ts    # Markdown 文件持久化
@@ -36,7 +37,8 @@
 
 依赖方向保持单向：
 
-- `service/blog.ts` 只定义领域能力和存储抽象，不依赖任何具体存储或 UI。
+- `service/blog-store.ts` 只定义存储能力，不包含任何存储策略。
+- `service/blog.ts` 实现博客领域逻辑，只依赖 BlogStore 抽象。
 - providers 只实现 `BlogStore`，可以独立替换为 SQLite、S3 或远程 API。
 - consumers 只调用 `BlogService` 的公开 API，不知道存储实现。
 - `src/index.ts` 是公开导出面，入口文件不跨目录抓取内部文件。
@@ -44,7 +46,7 @@
 
 具体能力采用 Cordis 插件机制实现：
 
-1. `BlogService` 通过 `static inject = ['blog-store']` 声明存储依赖，自身不缓存正文，存储是唯一事实来源。
+1. `BlogStore` 单独定义 provider 接口；`BlogService` 通过 `static inject = ['blog-store']` 声明依赖，自身不缓存正文，存储是唯一事实来源。
 2. `MemoryBlogStore` 和 `FsBlogStore` 实现同一个 `BlogStore` 抽象。provider dispose 时 blog 服务自动下线，新 provider 就绪后自动恢复。
 3. `blog/created`、`blog/updated`、`blog/opened`、`blog/deleted` 事件只携带元数据。AI、统计和审计通过订阅接入，不反向侵入核心服务。
 4. `BlogService` 为每个标题维护独立 Promise 队列，使同标题 create/update/remove 串行，不同标题仍可并行。

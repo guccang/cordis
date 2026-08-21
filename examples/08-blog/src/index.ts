@@ -1,3 +1,6 @@
+/** 博客存储能力定义。 */
+export * from './service/blog-store.ts'
+
 /** 博客领域服务与公开数据类型。 */
 export * from './service/blog.ts'
 
