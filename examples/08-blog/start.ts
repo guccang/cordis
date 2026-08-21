@@ -11,7 +11,7 @@ import type {} from '../../packages/hmr/src/index.ts'
  * 与 index.ts(演示完即销毁)不同,这个脚本会一直运行:
  * - `cordis.yml` 组合 BlogService、文件存储和 Web UI;
  * - 保存配置文件后只重启配置发生变化的插件;
- * - 保存 `src/` 中的插件源码后执行 HMR,不重启 Node 进程;
+ * - 保存 `packages/blog/` 中的插件源码后执行 HMR,不重启 Node 进程;
  * - 博客持久化到 data/blogs/(每篇一个 .md 文件),数据变更不会触发 HMR;
  * - Ctrl+C 优雅退出:先销毁根 fiber,再结束进程。
  *
@@ -65,7 +65,7 @@ if (process.env.DEEPSEEK_API_KEY) {
     import(llmUrl),
     import(deepseekUrl),
   ])
-  const { aiSummary } = await import('./src/index.ts')
+  const aiSummary = await import('@cordisjs/example-blog-ai-summary')
   root.plugin(LlmRuntime)
   root.plugin(deepseek)
   root.plugin(aiSummary)

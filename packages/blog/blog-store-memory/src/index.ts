@@ -1,5 +1,4 @@
-import type { Blog } from '../service/blog.ts'
-import { BlogStore } from '../service/blog-store.ts'
+import { BlogStore, type Blog } from '@cordisjs/example-blog'
 
 /**
  * 内存存储:进程退出即丢失,适合测试和演示。
@@ -25,3 +24,5 @@ export class MemoryBlogStore extends BlogStore {
     return this.blogs.delete(title)
   }
 }
+
+export default MemoryBlogStore

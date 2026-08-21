@@ -1,5 +1,7 @@
 import { Context, Service } from 'cordis'
-import { BlogStore } from './blog-store.ts'
+import { BlogStore } from './store.ts'
+
+export { BlogStore } from './store.ts'
 
 /**
  * 博客元数据。hook 事件只携带元数据,绝不携带正文——

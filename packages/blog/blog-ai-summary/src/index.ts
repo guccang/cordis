@@ -1,4 +1,5 @@
 import { Context } from 'cordis'
+import type {} from '@cordisjs/example-blog'
 
 /** AI consumer 使用的最小 LLM 能力，避免博客领域依赖案例 07 的实现类型。 */
 interface LlmClient {

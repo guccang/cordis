@@ -4,6 +4,8 @@
     "paths": {
       "cordis": ["./packages/core/src"],
       "create-cordis": ["./packages/create/src"],
+      "@cordisjs/example-blog": ["./packages/blog/blog/src"],
+      "@cordisjs/example-blog-*": ["./packages/blog/blog-*/src"],
       "@cordisjs/plugin-*": ["./packages/*/src"],
       "@cordisjs/*": ["./packages/*/src"],
     },

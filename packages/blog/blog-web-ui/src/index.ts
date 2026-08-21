@@ -1,6 +1,6 @@
 import { createServer, IncomingMessage, ServerResponse } from 'node:http'
 import { Context } from 'cordis'
-import { Blog } from '../service/blog.ts'
+import type { Blog } from '@cordisjs/example-blog'
 
 declare module 'cordis' {
   interface Events {

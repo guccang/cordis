@@ -2,8 +2,7 @@ import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Context, Service } from 'cordis'
-import type { Blog } from '../service/blog.ts'
-import { BlogStore } from '../service/blog-store.ts'
+import { BlogStore, type Blog } from '@cordisjs/example-blog'
 
 export interface Config {
   /** 博客目录;每篇博客保存为 `<title>.md`。 */

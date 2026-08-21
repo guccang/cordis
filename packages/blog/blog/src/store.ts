@@ -1,5 +1,5 @@
 import { Context, Service } from 'cordis'
-import type { Blog } from './blog.ts'
+import type { Blog } from './index.ts'
 
 declare module 'cordis' {
   interface Context {

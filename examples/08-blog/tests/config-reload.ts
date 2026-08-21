@@ -50,17 +50,17 @@ async function main() {
         },
       },
       {
-        id: 'blog-service',
-        name: moduleUrl('../src/service/blog.ts'),
+        id: 'blog',
+        name: moduleUrl('../../../packages/blog/blog/src/index.ts'),
       },
       {
-        id: 'blog-store',
-        name: moduleUrl('../src/providers/filesystem.ts'),
+        id: 'blog-store-filesystem',
+        name: moduleUrl('../../../packages/blog/blog-store-filesystem/src/index.ts'),
         config: { dir: storeDir },
       },
       {
-        id: 'web-ui',
-        name: moduleUrl('../src/consumers/web-ui.ts'),
+        id: 'blog-web-ui',
+        name: moduleUrl('../../../packages/blog/blog-web-ui/src/index.ts'),
         disabled: webDisabled,
         config: { host: '127.0.0.1', port: 0 },
       },

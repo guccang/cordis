@@ -4,14 +4,12 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from 'cordis'
+import BlogService from '@cordisjs/example-blog'
+import FsBlogStore from '@cordisjs/example-blog-store-filesystem'
+import MemoryBlogStore from '@cordisjs/example-blog-store-memory'
+import * as webUi from '@cordisjs/example-blog-web-ui'
+import * as aiSummary from '@cordisjs/example-blog-ai-summary'
 import { section, sleep, success } from '../../shared.ts'
-import {
-  aiSummary,
-  BlogService,
-  FsBlogStore,
-  MemoryBlogStore,
-  webUi,
-} from '../src/index.ts'
 
 /**
  * 实例用途:参考 go_blog,用 Cordis 实现一个简单的博客系统。
