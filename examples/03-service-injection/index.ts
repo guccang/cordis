@@ -31,7 +31,9 @@ class DatabaseService extends Service {
   async [Service.init]() {
     await new Promise<void>((resolve) => {
       this.ctx.once('learning/database-ready', resolve)
+      success('DatabaseService Waiting Ready')
     })
+    success('DatabaseService Init Ready')
     this.status = 'ready'
   }
 }
@@ -62,11 +64,14 @@ async function main() {
 
   // inject 创建一个依赖 Fiber。此时 database 不存在，所以回调不会执行。
   const consumerFiber = root.inject(['database'], (ctx) => {
+
+    success('consumerFiber DatabaseService Is Ready')
     consumerStarted++
     assert.equal(ctx.database.status, 'ready')
 
     // 回调的返回值是 consumer 的清理函数。
     return () => {
+      success('consumerFiber Dispose consumerStoped++')
       consumerStopped++
     }
   })
@@ -80,16 +85,19 @@ async function main() {
   assert.equal(consumerStarted, 0)
 
   // 模拟数据库连接成功。provider 和 consumer 随后依次变为 ACTIVE。
+  success('emit Event learning/database-ready')
   root.emit('learning/database-ready')
   await databaseFiber
   await consumerFiber
   assert.equal(consumerStarted, 1)
 
   // provider 消失后，依赖它的 consumer 自动卸载并回到等待状态。
+  success('call databaseFiber.dispose')
   await databaseFiber.dispose()
   await sleep()
   assert.equal(consumerStopped, 1)
 
+  success('call cusumerFiber.dispose')
   await consumerFiber.dispose()
   await root.fiber.dispose()
   success('consumer 只在服务完全就绪后启动，并在 provider 销毁后自动停止')

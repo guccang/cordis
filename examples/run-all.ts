@@ -11,6 +11,8 @@ const examples = [
   './04-context-isolation/index.ts',
   './05-managed-timers/index.ts',
   './06-config-and-hmr/index.ts',
+  './07-llm-deepseek/index.ts',
+  './08-blog/index.ts',
 ]
 
 for (const example of examples) {
@@ -18,4 +20,4 @@ for (const example of examples) {
   await import(new URL(example, import.meta.url).href)
 }
 
-console.log('\n全部 6 个学习案例运行成功。')
+console.log('\n全部 8 个学习案例运行成功。')

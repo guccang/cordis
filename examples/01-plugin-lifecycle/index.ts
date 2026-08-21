@@ -33,31 +33,37 @@ async function main() {
   // 根监听器属于 root.fiber，不会随下面的 parentFiber 一起销毁。
   root.on('learning/message', (message) => {
     calls.push(`root:${message}`)
+    success('root.on learning/message called => '+`root:${message}`)
   })
+
+  let childFiber
 
   /** 父插件：集中注册本案例需要观察的所有局部资源。 */
   const parentFiber = await root.plugin(async function parent(ctx) {
     ctx.on('learning/message', (message) => {
       calls.push(`parent:${message}`)
+      success('parentsFiber.ctx.on learning/message called => '+`parent:${message}`)
     })
 
     // effect 的返回值是 disposer。Cordis 会记录它，不需要手动保存。
     ctx.effect(() => {
+      success('parentsFiber.ctx.effect')
       return () => {
         effectDisposed++
       }
     }, 'learning parent resource')
 
     // child Fiber 由 parent Fiber 创建，因此会随 parent 一起被回收。
-    await ctx.plugin(function child(ctx) {
+    childFiber = await ctx.plugin(function child(ctx) {
       ctx.on('learning/message', (message) => {
         calls.push(`child:${message}`)
+        success('parentsFiber.child.ctx.on learning/message called => '+`child:${message}`)
       })
     })
   })
 
   // dispose 前，三个不同生命周期层级的监听器都应收到事件。
-  root.emit('learning/message', 'before-dispose')
+  childFiber.ctx.emit('learning/message', 'before-dispose')
   assert.deepEqual(calls, [
     'root:before-dispose',
     'parent:before-dispose',
