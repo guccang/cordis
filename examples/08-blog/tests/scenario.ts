@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from 'cordis'
@@ -69,6 +69,35 @@ async function main() {
   ])
   success('CRUD 与搜索完成,hook 事件按操作顺序发出且只含元数据')
 
+  // 第 3.1 幕：对齐 go blog-agent 的权限、标签、统计和分页查询。
+  const privateMeta = await root.blog.create('private-notes', '只允许管理员阅读。', {
+    access: 'private',
+    tags: ['Cordis', 'cordis', '日记'],
+  })
+  assert.deepEqual(privateMeta.tags, ['cordis', '日记'])
+  assert.equal(await root.blog.open('private-notes'), undefined)
+  const privateOpened = await root.blog.open('private-notes', { authenticated: true })
+  assert.equal(privateOpened?.accessCount, 1)
+
+  await root.blog.create('protected-notes', '需要文章密码。', {
+    access: 'protected',
+    tags: ['秘密'],
+    password: 'open-sesame',
+  })
+  assert.equal(await root.blog.open('protected-notes', { password: 'wrong' }), undefined)
+  assert.equal((await root.blog.open('protected-notes', { password: 'open-sesame' }))?.title, 'protected-notes')
+  const safeRead = await root.blog.read('protected-notes')
+  assert(safeRead)
+  assert.equal(Object.hasOwn(safeRead, 'passwordHash'), false)
+
+  const firstPage = await root.blog.query({ keyword: '允许 管理员', limit: 1 })
+  assert.equal(firstPage.total, 1)
+  assert.equal(firstPage.items[0].title, 'private-notes')
+  assert((await root.blog.tags()).some(tag => tag.name === 'cordis' && tag.count === 1))
+  const updatedPrivate = await root.blog.update('private-notes', '修订后的私有正文。', { tags: ['修订'] })
+  assert.equal(updatedPrivate.modifyCount, 1)
+  success('公开/私有/密码保护、标签、分页搜索与访问/修改统计均可用')
+
   // 第 4 幕:并发写同一标题。同一标题的写操作被串行化,因此:
   // 两个并发 create 恰好一个成功、只发出一次 blog/created;
   // update 与 remove 并发时,无论谁先执行,博客都不会
@@ -101,7 +130,26 @@ async function main() {
 
   await root.blog.create('persisted', '重启后仍在的博客。')
   assert(existsSync(join(dir, 'persisted.md')))
-  success('存储从内存热替换为文件系统,blog 服务自动恢复,博客落盘为 .md')
+  const persistedBefore = await root.blog.read('persisted')
+  assert(persistedBefore)
+  await root.blog.update('persisted', '重启后仍在的博客，且元数据被保留。', {
+    access: 'public',
+    tags: ['持久化'],
+  })
+  const persistedAfter = await root.blog.read('persisted')
+  assert(persistedAfter)
+  assert.equal(persistedAfter.createTime, persistedBefore.createTime)
+  assert.equal(persistedAfter.modifyCount, 1)
+  const persistedDocument = await readFile(join(dir, 'persisted.md'), 'utf8')
+  assert(persistedDocument.startsWith('<!-- cordis-blog-meta:'))
+  assert(persistedDocument.endsWith('重启后仍在的博客，且元数据被保留。'))
+
+  // 旧版纯 Markdown 没有元数据头，也必须能直接被新存储读取。
+  await writeFile(join(dir, 'legacy.md'), '# 旧文章\n不需要迁移脚本。', 'utf8')
+  const legacy = await root.blog.read('legacy')
+  assert.equal(legacy?.access, 'public')
+  assert(legacy?.content.includes('不需要迁移脚本'))
+  success('文件存储保留标签/权限/统计和创建时间,旧 Markdown 无需迁移即可读取')
 
   // 第 6 幕:Web UI 插件。端口 0 表示系统分配,就绪事件给出真实地址;
   // 列表、阅读、搜索、表单写操作都走 blog 服务,hook 事件照常触发。
@@ -115,7 +163,7 @@ async function main() {
   assert(listHtml.includes('persisted'))
 
   const viewHtml = await (await fetch(`${baseURL}/blog/${encodeURIComponent('persisted')}`)).text()
-  assert(viewHtml.includes('重启后仍在的博客'))
+  assert(viewHtml.includes('重启后仍在的博客，且元数据被保留'))
 
   const searchHtml = await (await fetch(`${baseURL}/?q=${encodeURIComponent('重启')}`)).text()
   assert(searchHtml.includes('persisted'))
@@ -137,6 +185,101 @@ async function main() {
   await webFiber.dispose()
   await assert.rejects(fetch(`${baseURL}/`))
   success('Web UI 提供浏览/搜索/新建/删除,写操作触发 hook 事件,插件下线即释放端口')
+
+  // 第 6.1 幕：在独立端口启用管理员密码，验收 blog-agent 的核心 Web 工作流。
+  await root.blog.create('public-guide', '# 公开指南\n\n**任何人**都能阅读。', {
+    access: 'public',
+    tags: ['guide'],
+  })
+  await root.blog.create('private-guide', '管理员私有资料。', {
+    access: 'private',
+    tags: ['guide', 'private'],
+  })
+  await root.blog.create('password-guide', '访客输入文章密码后可读。', {
+    access: 'protected',
+    password: 'article-pass',
+    tags: ['guide'],
+  })
+
+  const secureReady = new Promise<string>((resolve) => root.once('blog/web-ready', resolve))
+  const secureWebFiber = root.plugin(webUi, {
+    port: 0,
+    auth: { username: 'admin', password: 'admin-pass' },
+    mediaDir: join(dir, 'media'),
+    pageSize: 2,
+    shareDays: 3,
+  })
+  const secureURL = await secureReady
+
+  const guestHome = await (await fetch(secureURL)).text()
+  assert(guestHome.includes('public-guide'))
+  assert(!guestHome.includes('private-guide'))
+  assert.equal((await fetch(`${secureURL}/blog/private-guide`)).status, 404)
+  assert.equal((await fetch(`${secureURL}/blog/password-guide?password=wrong`)).status, 404)
+  const protectedHtml = await (await fetch(`${secureURL}/blog/password-guide?password=article-pass`)).text()
+  assert(protectedHtml.includes('访客输入文章密码后可读'))
+
+  const badLogin = await fetch(`${secureURL}/login`, {
+    method: 'POST',
+    body: new URLSearchParams({ username: 'admin', password: 'wrong' }),
+  })
+  assert.equal(badLogin.status, 401)
+  const goodLogin = await fetch(`${secureURL}/login`, {
+    method: 'POST',
+    redirect: 'manual',
+    body: new URLSearchParams({ username: 'admin', password: 'admin-pass' }),
+  })
+  assert.equal(goodLogin.status, 303)
+  const cookie = goodLogin.headers.get('set-cookie')?.split(';', 1)[0]
+  assert(cookie)
+
+  const adminHome = await (await fetch(secureURL, { headers: { cookie } })).text()
+  assert(adminHome.includes('private-guide'))
+  const apiPage = await (await fetch(`${secureURL}/api/blogs?q=guide&limit=2`, {
+    headers: { cookie },
+  })).json() as { total: number; items: Array<{ title: string }> }
+  assert(apiPage.total >= 3)
+  assert.equal(apiPage.items.length, 2)
+
+  const previewResponse = await fetch(`${secureURL}/preview`, {
+    method: 'POST',
+    body: new URLSearchParams({ content: '# 标题\n<script>alert(1)</script>\n**加粗**' }),
+  })
+  const previewResult = await previewResponse.json() as { html: string }
+  assert(previewResult.html.includes('<h1>标题</h1>'))
+  assert(previewResult.html.includes('&lt;script&gt;'))
+  assert(!previewResult.html.includes('<script>'))
+
+  const shareHtml = await (await fetch(`${secureURL}/blog/private-guide/share`, {
+    method: 'POST',
+    headers: { cookie },
+  })).text()
+  const shareURL = shareHtml.match(/data-share-url readonly value="([^"]+)"/)?.[1]
+  assert(shareURL)
+  const sharedHtml = await (await fetch(shareURL)).text()
+  assert(sharedHtml.includes('管理员私有资料'))
+
+  const mediaUpload = await fetch(`${secureURL}/media?filename=${encodeURIComponent('pixel.png')}`, {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'image/png' },
+    body: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+  })
+  assert.equal(mediaUpload.status, 201)
+  const media = await mediaUpload.json() as { url: string; markdown: string }
+  assert(media.markdown.startsWith('![pixel.png]'))
+  const mediaGet = await fetch(`${secureURL}${media.url}`)
+  assert.equal(mediaGet.status, 200)
+  assert.equal(mediaGet.headers.get('content-type'), 'image/png')
+
+  const contentChunk = await (await fetch(`${secureURL}/api/content?title=public-guide&size=1024`)).json() as {
+    content: string
+    hasMore: boolean
+  }
+  assert(contentChunk.content.includes('公开指南'))
+  assert.equal(contentChunk.hasMore, false)
+
+  await secureWebFiber.dispose()
+  success('登录隔离、密码文章、Markdown 预览、分页 API、限时分享和媒体上传均通过真实 HTTP 验收')
 
   // 第 7 幕(可选):AI 摘要插件消费 07 的 llm 服务。
   if (process.env.DEEPSEEK_API_KEY) {

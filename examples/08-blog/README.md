@@ -1,103 +1,172 @@
-# 08 - Blog 插件包组合、配置与热更新
+# 08 - 可实际使用的 Markdown 博客
+
+本案例以 `E:\githubdesktop\go_blog\cmd\blog-agent` 当前启用的博客路由为
+功能参考，继续采用 DeepSeek Harness 的 `packages/<domain>/<package>` 目录，
+没有重新引入 `service/providers/consumers` 文件夹。
 
 ## 1. 问题
 
-博客需要业务服务、可替换存储、Web 页面和可选 AI 摘要。把这些代码放进
-`examples/08-blog/src/service|providers|consumers` 会额外创造一套 DeepSeek
-Harness 并不存在的目录规则，也会让“配置为什么加载同一目录中的某些文件、
-却不加载另一些文件”变得难以解释。
+旧版 08 已经能演示 Cordis 的 CRUD、服务注入和 HMR，但距离实际博客还有
+明显缺口：所有访客都能修改内容，Markdown 只按纯文本显示，没有标签、分页、
+访问权限、分享、媒体和稳定统计。用户能看懂 Cordis 接口，却无法直接把案例用作
+个人博客或内部知识库。
 
-DeepSeek Harness 的边界是 workspace package：一个可独立加载的 Cordis 插件
-就是一个 package；examples 只保存配置、启动、数据、测试和说明。
+go blog-agent 的博客主链路实际解决了这些问题：
+
+- Markdown 编写、渲染和实时预览；
+- 管理员登录，公开、私有和密码保护文章；
+- 标签、全文搜索、最近修改排序和分页；
+- 临时分享链接、访问与修改次数；
+- 图片和小文件上传；
+- 大文章分块读取和 JSON 查询接口；
+- 内容变更 Hook，供 AI、统计和审计等外围能力订阅。
+
+目标、锻炼、读书、商品研究和游戏是 go blog-agent 的独立数字生活模块，不属于
+“博客实现主要功能”，因此没有塞进本案例。
 
 ## 2. 方案
 
-本案例直接采用 DeepSeek Harness 的 `packages/<domain>/<package>` 结构：
-
 ```text
 packages/blog/
-├── README.md
-├── blog/                       # @cordisjs/example-blog
-│   └── src/
-│       ├── index.ts            # ctx.blog 服务、事件与业务逻辑
-│       └── store.ts            # BlogStore 存储契约
-├── blog-store-filesystem/      # @cordisjs/example-blog-store-filesystem
-│   └── src/index.ts            # Markdown 文件存储插件
-├── blog-store-memory/          # @cordisjs/example-blog-store-memory
-│   └── src/index.ts            # 测试用内存存储插件
-├── blog-web-ui/                # @cordisjs/example-blog-web-ui
-│   └── src/index.ts            # HTTP Web 插件
-└── blog-ai-summary/            # @cordisjs/example-blog-ai-summary
-    └── src/index.ts            # AI 摘要插件
-
-examples/08-blog/
-├── cordis.yml                  # 按 package 名组合插件
-├── start.ts                    # Loader 与进程生命周期
-├── index.ts                    # 测试组合入口
-├── tests/
-│   ├── scenario.ts
-│   └── config-reload.ts
-├── data/blogs/                 # 运行数据
-└── README.md
+├── blog/                       # 领域模型、权限、标签、查询、统计和 Hook
+├── blog-store-filesystem/      # Markdown 文件持久化
+├── blog-store-memory/          # 测试/临时存储
+├── blog-web-ui/                # 登录、页面、API、分享、预览和媒体
+└── blog-ai-summary/            # 可选 DeepSeek 摘要订阅者
 ```
 
-根 `package.json` 同时声明 `packages/*` 和 `packages/*/*` workspace，后者对应
-DeepSeek Harness 的 package 层级。配置只加载可运行的插件包：
-
-```yaml
-- id: blog
-  name: '@cordisjs/example-blog'
-
-- id: blog-store-filesystem
-  name: '@cordisjs/example-blog-store-filesystem'
-  config:
-    dir: ./data/blogs
-
-- id: blog-web-ui
-  name: '@cordisjs/example-blog-web-ui'
-  config:
-    host: 127.0.0.1
-    port: 3000
-```
-
-这里没有人为规定的 Service / Provider / Consumer 目录。`Service` 是 Cordis
-运行时能力；“提供者”和“消费者”只描述插件之间的注入关系，不是文件夹：
+依赖方向保持单向：
 
 ```text
-@cordisjs/example-blog-store-filesystem  提供 blog-store
-                    ↓
-@cordisjs/example-blog                   消费 blog-store，提供 blog
-                    ↓
-@cordisjs/example-blog-web-ui            消费 blog
+filesystem / memory ──提供 blog-store──► blog
+                                             │ 提供 blog
+                                             ├──► web-ui
+                                             └──► ai-summary
 ```
+
+### 博客数据
+
+每篇博客仍然是 `data/blogs/<标题>.md`，正文可以用任何文本工具读取和备份。
+权限、标签、创建时间、访问次数等元数据放在文件第一行的 Markdown HTML 注释中：
+
+```markdown
+<!-- cordis-blog-meta:<base64url-json> -->
+# 正文标题
+
+正文内容……
+```
+
+Markdown 渲染器不会显示该注释。旧版没有元数据行的 `.md` 会按公开文章读取，
+不需要迁移脚本；第一次编辑后自动写成新格式。保存采用同目录临时文件加 rename，
+不会把半截正文暴露给读者。
+
+### 权限
+
+| 类型 | 访客 | 已登录管理员 |
+|---|---|---|
+| `public` | 可阅读 | 可阅读、编辑、删除和分享 |
+| `private` | 不显示，也不能通过地址读取 | 可管理 |
+| `protected` | 输入文章密码后可阅读 | 可直接管理 |
+
+文章密码只保存 scrypt 摘要，不进入事件、列表、JSON API 或日志。“日记”可使用
+`private/protected` 加 `日记` 标签表达。这个学习案例没有照搬 go blog-agent 的
+AES 内容加密格式，因此 protected 表示访问保护，而不是磁盘正文加密。
+
+### 登录安全
+
+`cordis.yml` 只保存环境变量名，不保存密码：
+
+```yaml
+auth:
+  username: admin
+  passwordEnv: BLOG_ADMIN_PASSWORD
+```
+
+没有设置密码时，仅允许绑定 `127.0.0.1/localhost/::1`，并进入本机免登录学习
+模式；如果监听非本机地址却没有密码，插件会拒绝启动。登录 Cookie 使用
+`HttpOnly + SameSite=Strict`，浏览器写操作还会检查 Origin。
+
+### Markdown 与媒体
+
+阅读页支持标题、段落、列表、引用、代码块、粗体、斜体、链接和图片。原始 HTML
+会先转义，链接拒绝 `javascript:` 等危险协议。编辑器输入时调用 `/preview`
+获得同一渲染结果。
+
+媒体接口允许 PNG/JPEG/GIF/WebP/AVIF、TXT/Markdown/CSV/JSON、PDF 和 ZIP，
+默认单文件上限 10 MiB。服务端依据 MIME 白名单生成随机文件名，不使用上传者
+提供的路径。
+
+### 主要 API
+
+| 方法与路径 | 用途 |
+|---|---|
+| `GET /api/blogs?q=&tag=&limit=&offset=` | 分页全文搜索和标签过滤 |
+| `GET /api/blog/<title>?password=` | 按权限读取文章 |
+| `GET /api/content?title=&offset=&size=` | 最大 256 KiB 的大文章分块读取 |
+| `POST /preview` | 安全 Markdown 实时预览 |
+| `POST /media?filename=` | 登录后上传媒体 |
+| `GET /media/<id>` | 读取媒体 |
+
+未登录 API 只返回 public 内容；登录 Cookie 下可以查询全部内容。
 
 ## 3. 案例
 
-运行全部领域与配置热更新场景：
-
-```powershell
-node --expose-internals --import tsx --import @cordisjs/unyaml examples/08-blog/index.ts
-```
-
-启动持续运行的博客应用：
+### 启动本机博客
 
 ```powershell
 corepack yarn example:blog
-
-# 等价命令；start.ts 会自行注册 YAML 模块加载器
-node --expose-internals --import tsx examples/08-blog/start.ts
 ```
 
-应用运行时可以直接保存 `cordis.yml`：
+终端会输出实际访问地址。提交配置默认使用 3000 端口，端口被修改后以启动日志
+为准。无需密码即可在 `127.0.0.1` 体验全部功能。
 
-- 修改 `blog-web-ui.config.port` 会释放旧端口并以新端口启动 Web 插件。
-- 给 `blog-web-ui` 增加 `disabled: true` 会下线页面，不销毁博客数据。
-- 修改 `blog-store-filesystem.config.dir` 会替换文件存储插件。
-- 修改 `packages/blog/` 中的源码会由 HMR 替换对应插件包。
+### 启用管理员登录
 
-`tests/scenario.ts` 验证延迟注入、CRUD、事件、并发写保护、存储替换、Web
-操作和可选 AI 摘要。`tests/config-reload.ts` 在同一 Node 进程中修改临时配置，
-验证存储目录切换、Web 插件下线和恢复以及旧端口释放。
+```powershell
+$env:BLOG_ADMIN_PASSWORD = '请换成自己的长密码'
+corepack yarn example:blog
+```
 
-`data/` 不在 HMR 监听范围中，写博客不会触发模块重载。DeepSeek API key 仍
-只从 `DEEPSEEK_API_KEY` 环境变量读取，不进入可提交配置。
+访客首页只显示公开文章；点击“管理员登录”，使用 `admin` 和环境变量中的密码后，
+即可新建、编辑、删除、上传媒体和生成分享链接。
+
+### 管理知识库
+
+一个可以直接应用的组合：
+
+- 产品说明设为 `public`，外部人员可阅读；
+- 会议记录设为 `private`，只允许管理员查看；
+- 临时交付文档设为 `protected`，把文章密码发给协作方；
+- 使用 `项目名、版本号、负责人` 等标签分类；
+- 对私有文章生成 7 天分享链接，过期后自动失效；
+- Markdown 文件直接进入 Git 或普通文件备份流程。
+
+### 配置和源码热更新
+
+保存 `cordis.yml` 可以在线修改端口、分页数量、媒体目录、分享天数或禁用 Web
+插件。保存 `packages/blog/` 下源码会替换对应插件包。`data/` 已排除在 HMR 外，
+写博客和上传图片不会触发代码热更新。
+
+### AI 摘要
+
+设置 `DEEPSEEK_API_KEY` 后，新增文章会触发 `blog-ai-summary`。摘要通过
+`blog/summarized` 事件输出；失败只记录日志，不回滚文章创建。AI 密钥不会写入
+YAML 或 Markdown 文件。
+
+### 验收
+
+```powershell
+# 仅运行 08-blog；清空变量可避免真实 AI 调用
+$env:DEEPSEEK_API_KEY = $null
+node --expose-internals --import tsx --import @cordisjs/unyaml examples/08-blog/index.ts
+
+# 全部案例与静态检查
+corepack yarn examples
+corepack yarn examples:check
+corepack yarn lint
+```
+
+`tests/scenario.ts` 通过真实 HTTP 请求验收登录隔离、三种访问级别、标签和分页、
+Markdown/XSS 边界、限时分享、媒体上传、大文章 API、存储向后兼容和并发写保护。
+`tests/config-reload.ts` 验收同一 Node 进程内切换存储目录、下线/恢复 Web UI 和
+释放旧端口。

@@ -13,6 +13,8 @@ import type {} from '../../packages/hmr/src/index.ts'
  * - 保存配置文件后只重启配置发生变化的插件;
  * - 保存 `packages/blog/` 中的插件源码后执行 HMR,不重启 Node 进程;
  * - 博客持久化到 data/blogs/(每篇一个 .md 文件),数据变更不会触发 HMR;
+ * - 设置 BLOG_ADMIN_PASSWORD 后启用管理员登录,访客只能读取公开内容;
+ * - Web UI 支持标签/分页/Markdown 预览/分享/媒体上传和 JSON API;
  * - Ctrl+C 优雅退出:先销毁根 fiber,再结束进程。
  *
  * 运行:

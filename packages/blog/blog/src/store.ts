@@ -1,5 +1,5 @@
 import { Context, Service } from 'cordis'
-import type { Blog } from './index.ts'
+import type { StoredBlog } from './index.ts'
 
 declare module 'cordis' {
   interface Context {
@@ -8,20 +8,19 @@ declare module 'cordis' {
 }
 
 /**
- * 博客存储能力定义。
+ * 博客存储能力契约。
  *
- * 该抽象类只规定 provider 必须实现的操作，不包含任何存储策略。
- * 内存、文件系统、SQLite 等 provider 通过继承它注册为
- * `blog-store` 服务，BlogService 只依赖这个稳定接口。
+ * 业务服务只依赖这四个操作。文件、内存或未来的 SQLite package 只需实现
+ * 本契约，即可在配置中替换，不需要修改 BlogService、Web UI 或 AI 插件。
  */
 export abstract class BlogStore extends Service {
   constructor(ctx: Context) {
     super(ctx, 'blog-store')
   }
 
-  abstract list(): Promise<Blog[]>
-  abstract get(title: string): Promise<Blog | undefined>
-  abstract save(blog: Blog): Promise<void>
+  abstract list(): Promise<StoredBlog[]>
+  abstract get(title: string): Promise<StoredBlog | undefined>
+  abstract save(blog: StoredBlog): Promise<void>
   /** @returns 是否确实删除了一篇存在的博客。 */
   abstract remove(title: string): Promise<boolean>
 }
