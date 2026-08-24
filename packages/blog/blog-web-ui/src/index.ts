@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { Context } from 'cordis'
 import type { Blog, BlogAccess, BlogMeta } from '@cordisjs/example-blog'
 import { escapeHtml, renderMarkdown } from './markdown.ts'
+import { uiScript, uiStyles } from './ui.ts'
 
 declare module 'cordis' {
   interface Events {
@@ -68,6 +69,9 @@ interface Runtime {
 export const name = 'blog-web-ui'
 export const inject = ['blog']
 
+// 视觉符号来自用户指定的 go_blog 参考工程；运行时只开放固定文件名。
+const uiAssetDir = fileURLToPath(new URL('../assets/', import.meta.url))
+
 /**
  * blog-agent 风格的完整博客 Web 边界。
  *
@@ -78,7 +82,7 @@ export const inject = ['blog']
 export function apply(ctx: Context, config: Config = {}) {
   const runtime = createRuntime(ctx, config)
   const server = createServer((req, res) => {
-    void handle(runtime, req, res).catch((error) => respondError(res, error))
+    handle(runtime, req, res).catch(error => respondError(res, error))
   })
 
   ctx.effect(async () => {
@@ -90,12 +94,12 @@ export function apply(ctx: Context, config: Config = {}) {
     if (config.auth && !runtime.password) {
       ctx.logger.warn('blog-web-ui: 未找到管理员密码，当前为仅限本机的免登录学习模式')
     }
-    await new Promise<void>((resolveListen, reject) => {
+    await new Promise<void>((resolve, reject) => {
       const onError = (error: Error) => reject(error)
       server.once('error', onError)
       server.listen(config.port ?? 0, host, () => {
         server.off('error', onError)
-        resolveListen()
+        resolve()
       })
     })
     const address = server.address()
@@ -105,7 +109,7 @@ export function apply(ctx: Context, config: Config = {}) {
       ctx.emit('blog/web-ready', runtime.baseURL)
     }
     // Cordis 销毁插件 Fiber 时执行返回函数，HTTP 端口不会泄漏到下一版配置。
-    return () => new Promise<void>((resolveClose) => server.close(() => resolveClose()))
+    return () => new Promise<void>((resolve) => server.close(() => resolve()))
   }, 'blog-web-ui listen')
 }
 
@@ -136,7 +140,22 @@ async function handle(runtime: Runtime, req: IncomingMessage, res: ServerRespons
   }
   const method = req.method ?? 'GET'
 
+  if (method === 'GET' && segments[0] === 'assets' && segments.length === 2) {
+    return serveUiAsset(res, segments[1])
+  }
   if (method === 'GET' && segments.length === 0) return renderHome(runtime, req, res, url)
+  if (method === 'GET' && segments[0] === 'main') return renderPortal(runtime, req, res)
+  if (method === 'GET' && segments[0] === 'public') return renderPublic(runtime, res, url)
+  if (method === 'GET' && segments[0] === 'link') return renderHome(runtime, req, res, url)
+  if (method === 'GET' && segments[0] === 'editor') return renderEditor(runtime, req, res)
+  if (method === 'GET' && segments[0] === 'search') return renderSearch(runtime, req, res, url)
+  if (method === 'GET' && segments[0] === 'list') return renderIndex(runtime, req, res)
+  if (method === 'GET' && segments[0] === 'tags') return renderTagIndex(runtime, req, res)
+  if (method === 'GET' && segments[0] === 'get') {
+    const title = url.searchParams.get('blogname') ?? ''
+    if (!title) throw new HttpError(400, 'blogname 参数不能为空')
+    return renderBlog(runtime, req, res, title, url.searchParams.get('password') ?? '')
+  }
   if (method === 'GET' && segments[0] === 'login') return html(res, loginPage(runtime))
   if (method === 'POST' && segments[0] === 'login') return login(runtime, req, res)
   if (method === 'POST' && segments[0] === 'logout') return logout(runtime, req, res)
@@ -198,6 +217,49 @@ async function renderHome(runtime: Runtime, req: IncomingMessage, res: ServerRes
   })
   const tags = await runtime.ctx.blog.tags(admin ? undefined : 'public')
   html(res, homePage(runtime, pageResult.items, pageResult.total, pageNumber, limit, keyword, tag, tags, admin))
+}
+
+/** go_blog `/public`：只陈列公开文章，和管理档案严格分开。 */
+async function renderPublic(runtime: Runtime, res: ServerResponse, url: URL) {
+  const keyword = url.searchParams.get('q') ?? ''
+  const limit = clamp(runtime.config.pageSize, 1, 50, 10)
+  const result = await runtime.ctx.blog.query({ keyword, access: 'public', offset: 0, limit: 50 })
+  html(res, publicPage(result.items, result.total, keyword, limit))
+}
+
+/** go_blog `/main`：个人知识入口，不把所有业务操作挤在文章列表首屏。 */
+async function renderPortal(runtime: Runtime, req: IncomingMessage, res: ServerResponse) {
+  const admin = isAdmin(runtime, req)
+  const recent = await runtime.ctx.blog.query({ access: admin ? undefined : 'public', offset: 0, limit: 3 })
+  html(res, portalPage(runtime, recent.items, admin))
+}
+
+/** 独立写作页面，对齐 go_blog `/editor` 的双栏编辑工作台。 */
+async function renderEditor(runtime: Runtime, req: IncomingMessage, res: ServerResponse) {
+  const admin = isAdmin(runtime, req)
+  if (!admin) return redirect(res, '/login')
+  html(res, editorPage(runtime))
+}
+
+async function renderSearch(runtime: Runtime, req: IncomingMessage, res: ServerResponse, url: URL) {
+  const admin = isAdmin(runtime, req)
+  const keyword = url.searchParams.get('q') ?? url.searchParams.get('query') ?? ''
+  const result = await runtime.ctx.blog.query({ keyword, access: admin ? undefined : 'public', offset: 0, limit: 50 })
+  html(res, searchPage(runtime, result.items, result.total, keyword, admin))
+}
+
+async function renderIndex(runtime: Runtime, req: IncomingMessage, res: ServerResponse) {
+  const admin = isAdmin(runtime, req)
+  const result = await runtime.ctx.blog.query({ access: admin ? undefined : 'public', offset: 0, limit: 100 })
+  html(res, indexPage(runtime, 'list', 'INDEX · ALL ITEMS', '博客条目', '按修改时间陈列当前集合中的全部记录。', 'archive',
+    result.items.map(meta => `<a href="/blog/${encodeURIComponent(meta.title)}">${escapeHtml(meta.title)}<small>${formatTime(meta.modifyTime)}</small></a>`), admin))
+}
+
+async function renderTagIndex(runtime: Runtime, req: IncomingMessage, res: ServerResponse) {
+  const admin = isAdmin(runtime, req)
+  const tags = await runtime.ctx.blog.tags(admin ? undefined : 'public')
+  html(res, indexPage(runtime, 'tags', 'INDEX · TAGS', '标签索引', '沿着主题线索回到相关的文章与记录。', 'search',
+    tags.map(tag => `<a href="/tag/${encodeURIComponent(tag.name)}"><strong>#${escapeHtml(tag.name)}</strong><small>${tag.count} 篇记录</small></a>`), admin))
 }
 
 /** 阅读页使用 BlogService.open，因此访问统计和 blog/opened Hook 始终生效。 */
@@ -398,6 +460,22 @@ async function serveMedia(runtime: Runtime, res: ServerResponse, id: string) {
   }
 }
 
+async function serveUiAsset(res: ServerResponse, name: string) {
+  if (!/^visual-symbols-(05|06|09|10)\.webp$/.test(name)) throw new HttpError(404, '视觉资源不存在')
+  try {
+    const body = await readFile(join(uiAssetDir, name))
+    res.writeHead(200, {
+      'content-type': 'image/webp',
+      'content-length': body.length,
+      'cache-control': 'public, max-age=31536000, immutable',
+    })
+    res.end(body)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new HttpError(404, '视觉资源不存在')
+    throw error
+  }
+}
+
 function homePage(
   runtime: Runtime,
   metas: BlogMeta[],
@@ -406,16 +484,27 @@ function homePage(
   limit: number,
   keyword: string,
   tag: string,
-  tags: Array<{ name: string; count: number }>,
+  tags: { name: string; count: number }[],
   admin: boolean,
 ) {
   const items = metas.map(meta => `
-    <article class="card">
-      <h2><a href="/blog/${encodeURIComponent(meta.title)}">${escapeHtml(meta.title)}</a></h2>
-      <div class="meta">${accessLabel(meta.access)} · 修改 ${formatTime(meta.modifyTime)} · 阅读 ${meta.accessCount}</div>
-      <div class="tags">${meta.tags.map(tagName => `<a href="/tag/${encodeURIComponent(tagName)}">#${escapeHtml(tagName)}</a>`).join(' ')}</div>
-    </article>`).join('') || '<p class="empty">暂无博客。</p>'
-  const tagCloud = tags.map(item => `<a href="/tag/${encodeURIComponent(item.name)}">#${escapeHtml(item.name)} <small>${item.count}</small></a>`).join(' ')
+    <article class="blog-card" data-title="${escapeHtml(meta.title)}">
+      <a href="/blog/${encodeURIComponent(meta.title)}" class="blog-card-link">
+        <div class="blog-card-body">
+          <div class="blog-card-meta">
+            <span class="blog-date">${formatTime(meta.modifyTime)}</span>
+            <span class="site-status-mark">${accessLabel(meta.access)}</span>
+          </div>
+          <h2 class="blog-card-title">${escapeHtml(meta.title)}</h2>
+          <p class="blog-card-preview">${meta.tags.length ? meta.tags.map(tagName => `#${escapeHtml(tagName)}`).join(' · ') : `阅读 ${meta.accessCount} 次 · 修订 ${meta.modifyCount} 次`}</p>
+        </div>
+      </a>
+    </article>`).join('') || `<div class="site-empty-state">
+      <span class="site-symbol" data-symbol="empty" aria-hidden="true"></span>
+      <h3>暂无博客</h3><p>没有找到符合当前条件的内容。</p>
+      ${admin ? '<a class="site-ticket" href="/editor">写下第一篇博客</a>' : ''}
+    </div>`
+  const tagCloud = tags.map(item => `<a${tag === item.name ? ' class="is-active"' : ''} href="/tag/${encodeURIComponent(item.name)}">#${escapeHtml(item.name)} <small>${item.count}</small></a>`).join('')
   const totalPages = Math.max(1, Math.ceil(total / limit))
   const query = new URLSearchParams()
   if (keyword) query.set('q', keyword)
@@ -423,147 +512,188 @@ function homePage(
   const pageLink = (page: number, label: string) => {
     const next = new URLSearchParams(query)
     next.set('page', String(page))
-    return `<a class="button" href="/?${next}">${label}</a>`
+    return `<a class="site-ticket" href="/?${next}">${label}</a>`
   }
   const pagination = `<nav class="pagination">
     ${pageNumber > 1 ? pageLink(pageNumber - 1, '← 上一页') : ''}
     <span>第 ${pageNumber} / ${totalPages} 页，共 ${total} 篇</span>
     ${pageNumber < totalPages ? pageLink(pageNumber + 1, '下一页 →') : ''}
   </nav>`
-  const editor = admin ? editorForm('/blog', '发布博客') : ''
-  return page(runtime, '博客首页', `
-    <section class="hero"><h1>Cordis Blog</h1><p>Markdown 内容管理、标签检索、权限访问与插件热更新。</p></section>
-    <form class="search" method="get" action="/">
-      <input name="q" value="${escapeHtml(keyword)}" placeholder="搜索标题、正文或标签">
-      <button>搜索</button>
-    </form>
-    <nav class="tag-cloud"><a href="/">全部</a> ${tagCloud}</nav>
-    ${tag ? `<p>当前标签：<strong>#${escapeHtml(tag)}</strong></p>` : ''}
-    <section>${items}</section>${pagination}${editor}`,
-  admin)
+  const editor = admin ? `<details class="editor-drawer"><summary class="site-ticket">＋ 在当前页展开写作台</summary>${editorForm('/blog', '发布博客')}</details>` : ''
+  return documentPage('link', '博客档案', `
+    ${archiveHeader(runtime, admin)}
+    <main class="library-shell site-shell">
+      <section class="site-page-hero">
+        <div class="site-page-hero__copy"><p class="site-kicker">PERSONAL WRITING ARCHIVE</p>
+          <h1 class="site-page-title">博客档案</h1>
+          <p class="site-page-description">在写下的文字里搜索、筛选和继续阅读。每一篇记录都是悬廊中的一份长期档案。</p>
+        </div>
+        <div class="site-page-hero__exhibit" aria-hidden="true"><span class="site-page-symbol" data-symbol="archive"></span><strong class="library-count">${total} 篇</strong></div>
+      </section>
+      <form class="library-toolbar site-paper-panel" method="get" action="/">
+        <div class="search-wrapper"><span class="search-glyph">⌕</span><input id="search" name="q" value="${escapeHtml(keyword)}" placeholder="搜索博客或输入高级命令…"></div>
+        <button class="site-ticket" type="submit">搜索</button>
+        <button class="btn-icon" type="button" data-toggle-view title="切换视图" aria-label="切换内容视图">▦</button>
+      </form>
+      <section class="site-section">
+        <nav class="filter-tags"><a${!tag ? ' class="is-active"' : ''} href="/">全部</a>${tagCloud}</nav>
+        <div class="blog-grid">${items}</div>${pagination}${editor}
+      </section>
+    </main>`, uiScript)
+}
+
+function publicPage(metas: BlogMeta[], total: number, keyword: string, _limit: number) {
+  const cards = metas.map(meta => `
+    <article class="blog-card">
+      <a href="/get?blogname=${encodeURIComponent(meta.title)}" class="blog-card-inner">
+        <div class="blog-card-content">
+          <h2 class="blog-card-title">${meta.access === 'protected' ? '▣ ' : ''}${escapeHtml(meta.title)}</h2>
+          <div class="blog-card-footer"><span class="blog-date">▦ ${formatClock(meta.modifyTime)}</span></div>
+        </div>
+        <div class="blog-card-arrow">→</div>
+      </a>
+    </article>`).join('')
+  const content = cards || `<div class="site-empty-state"><span class="site-symbol" data-symbol="empty" aria-hidden="true"></span><h2>暂无公开博客</h2><p>这里还没有公开的博客文章，请稍后再来</p></div>`
+  return documentPage('public', 'GUCCANG - 公开博客', `
+    <header class="top-nav"><div class="top-nav-inner site-shell site-hanging-nav">
+      <a href="/main" class="nav-brand"><div class="brand-icon">G</div><span class="brand-text">GUCCANG</span></a>
+      <label class="nav-search"><span class="search-glyph">⌕</span><span class="sr-only">搜索公开博客</span><input type="search" id="search" value="${escapeHtml(keyword)}" placeholder="搜索公开博客..." autocomplete="off" class="nav-search-input"></label>
+      <div class="nav-actions"><button class="btn-icon" type="button" data-toggle-view title="切换视图" aria-label="切换视图">▦</button></div>
+    </div></header>
+    <section class="public-hero site-shell site-page-hero">
+      <div class="hero-content site-page-hero__copy"><p class="site-kicker">PUBLIC READING ROOM</p><h1 class="hero-title site-page-title">公开博客</h1><p class="hero-subtitle site-page-description">探索被分享出来的思考、记录与长期写作。</p>
+        <div class="hero-stats"><div class="hero-stat"><span class="hero-stat-value">${total}</span><span class="hero-stat-label">篇文章</span></div></div>
+      </div><div class="site-page-hero__exhibit" aria-hidden="true"><span class="site-page-symbol" data-symbol="article"></span></div>
+    </section>
+    <main class="blog-main site-shell site-section"><div class="blog-grid">${content}</div></main>
+    <footer class="page-footer"><div class="footer-inner"><span>公开博客数量: ${total}</span><span>·</span><span>版本: Cordis Blog</span></div></footer>`, uiScript)
+}
+
+function portalPage(runtime: Runtime, recent: BlogMeta[], admin: boolean) {
+  const recentCards = recent.map(meta => `<a class="recent-card" href="/blog/${encodeURIComponent(meta.title)}"><time>${formatTime(meta.modifyTime)}</time><strong>${escapeHtml(meta.title)}</strong><p>${meta.tags.length ? meta.tags.map(tag => `#${escapeHtml(tag)}`).join(' ') : `${accessLabel(meta.access)} · 阅读 ${meta.accessCount}`}</p></a>`).join('')
+    || '<div class="site-empty-state"><span class="site-symbol" data-symbol="empty"></span><p>还没有阅读记录。</p><a href="/link">去 BLOG 看看</a></div>'
+  return documentPage('main', 'GUCCANG', `
+    <header class="main-header site-shell site-hanging-nav"><a class="brand" href="/main"><span>G</span><strong>GUCCANG</strong></a><nav><a href="/link">BLOG</a><a href="/public">公开博客</a>${authLink(runtime, admin)}</nav></header>
+    <main class="main-shell site-shell">
+      <section class="site-page-hero"><div class="site-page-hero__copy"><p class="site-kicker">PERSONAL KNOWLEDGE PORTAL</p><h1 class="site-page-title">今天想继续什么？</h1><p class="site-page-description">从一条搜索、一篇记录或一个正在推进的目标开始，让知识沿着今天继续生长。</p>
+        <form class="query-form site-paper-panel" method="get" action="/search"><label class="sr-only" for="workspaceQuery">搜索博客</label><input id="workspaceQuery" name="q" type="search" maxlength="120" placeholder="搜索博客，或输入一个想查找的问题"><div class="query-actions"><button class="site-ticket" type="submit">搜索博客</button><a class="site-ticket" href="/editor">写一篇</a></div></form>
+      </div><div class="site-page-hero__exhibit" aria-hidden="true"><span class="site-page-symbol" data-symbol="portal"></span></div></section>
+      <section class="site-section"><div class="site-section-heading"><div><p class="site-kicker">SHORTCUT TICKETS</p><h2>快速开始</h2></div><p>选择一张行动签，直接进入今天要处理的事情。</p></div>
+        <div class="quick-grid"><a class="quick-item" href="/editor"><span>＋</span><strong>写博客</strong><small>记录现在的想法</small></a><a class="quick-item" href="/link"><span>⌕</span><strong>博客档案</strong><small>搜索长期记录</small></a><a class="quick-item" href="/public"><span>◎</span><strong>公开博客</strong><small>查看对外内容</small></a></div>
+      </section>
+      <section class="site-section"><div class="site-section-heading"><div><p class="site-kicker">RECENT ARCHIVE</p><h2>继续阅读</h2></div><a href="/link">查看全部</a></div><div class="recent-grid">${recentCards}</div></section>
+    </main>`, uiScript)
+}
+
+function searchPage(runtime: Runtime, metas: BlogMeta[], total: number, keyword: string, admin: boolean) {
+  const results = metas.map(meta => `<a class="search-result site-paper-panel" href="/blog/${encodeURIComponent(meta.title)}">
+    <span><small>${accessLabel(meta.access)} · ${formatTime(meta.modifyTime)}</small><strong>${escapeHtml(meta.title)}</strong></span><i>→</i>
+  </a>`).join('') || `<div class="site-empty-state"><span class="site-symbol" data-symbol="empty"></span><h3>没有找到结果</h3><p>换一个标题、标签或正文关键词再试一次。</p></div>`
+  return documentPage('search', '搜索博客 - GUCCANG', `
+    ${archiveHeader(runtime, admin)}<main class="site-shell">
+      <section class="site-page-hero"><div class="site-page-hero__copy"><a class="back-link" href="/main">← 返回主页</a><p class="site-kicker">ARCHIVE · RETRIEVAL</p><h1 class="site-page-title">搜索你的博客</h1><p class="site-page-description">从个人档案中检索标题、关键词与记忆片段。</p></div><div class="site-page-hero__exhibit"><span class="site-page-symbol" data-symbol="search"></span></div></section>
+      <section class="search-workspace site-section"><form class="standalone-query site-paper-panel" method="get" action="/search"><input name="q" type="search" maxlength="120" value="${escapeHtml(keyword)}" placeholder="输入标题、关键词或一句话" autocomplete="off"><button class="site-ticket">搜索</button></form><p class="query-status">${keyword ? `“${escapeHtml(keyword)}”找到 ${total} 条结果` : `档案中共有 ${total} 篇记录`}</p><div class="search-results">${results}</div></section>
+    </main>`, uiScript)
+}
+
+function indexPage(
+  runtime: Runtime,
+  pageName: string,
+  kicker: string,
+  title: string,
+  description: string,
+  symbol: string,
+  items: string[],
+  admin: boolean,
+) {
+  return documentPage(pageName, `${title} - GUCCANG`, `${archiveHeader(runtime, admin)}<main class="site-shell">
+    <section class="site-page-hero"><div class="site-page-hero__copy"><p class="site-kicker">${escapeHtml(kicker)}</p><h1 class="site-page-title">${escapeHtml(title)}</h1><p class="site-page-description">${escapeHtml(description)}</p></div><div class="site-page-hero__exhibit"><span class="site-page-symbol" data-symbol="${escapeHtml(symbol)}"></span></div></section>
+    <section class="site-section"><div class="site-index-list site-paper-panel">${items.length ? items.join('') : '<p>当前还没有记录。</p>'}</div></section>
+  </main>`, uiScript)
 }
 
 function articlePage(runtime: Runtime, blog: Blog, admin: boolean, shared = false) {
-  const tags = blog.tags.map(tag => `<a href="/tag/${encodeURIComponent(tag)}">#${escapeHtml(tag)}</a>`).join(' ')
+  const tags = blog.tags.map(tag => `#${escapeHtml(tag)}`).join(' · ')
   const controls = admin && !shared ? `
-    <details class="editor"><summary>编辑文章</summary>
+    <details class="reader-controls site-paper-panel"><summary>编辑文章</summary>
       ${editorForm(`/blog/${encodeURIComponent(blog.title)}`, '保存修改', blog)}
       <div class="danger-row">
-        <form method="post" action="/blog/${encodeURIComponent(blog.title)}/share"><button>生成 ${clamp(runtime.config.shareDays, 1, 365, 7)} 天分享链接</button></form>
-        <form method="post" action="/blog/${encodeURIComponent(blog.title)}/delete" onsubmit="return confirm('确定删除？')"><button class="danger">删除</button></form>
+        <form method="post" action="/blog/${encodeURIComponent(blog.title)}/share"><button class="site-ticket">生成 ${clamp(runtime.config.shareDays, 1, 365, 7)} 天分享链接</button></form>
+        <form method="post" action="/blog/${encodeURIComponent(blog.title)}/delete" onsubmit="return confirm('确定删除？')"><button class="site-ticket danger">删除</button></form>
       </div>
     </details>` : ''
-  return page(runtime, blog.title, `
-    <article class="article">
-      <p><a href="/">← 返回列表</a></p>
-      <h1>${escapeHtml(blog.title)}</h1>
-      <div class="meta">${accessLabel(blog.access)} · 创建 ${formatTime(blog.createTime)} · 修改 ${formatTime(blog.modifyTime)} · 阅读 ${blog.accessCount} · 修订 ${blog.modifyCount}</div>
-      <div class="tags">${tags}</div>
-      <div class="markdown">${renderMarkdown(blog.content)}</div>
-    </article>${controls}`,
-  admin)
+  const back = admin && !shared ? '/link' : '/public'
+  return documentPage('get-public', blog.title, `
+    <div id="sidebar-container" class="sidebar-container hide-sidebar"><aside class="sidebar">
+      <a href="/main"><div class="img-cycle">G</div></a><a href="/main">主页</a>
+      <div class="reader-artifact" aria-hidden="true"><span class="site-symbol" data-symbol="article"></span><span class="site-status-mark">${shared ? 'SHARED READING' : 'PUBLIC READING'}</span></div>
+      <div class="separator"></div><h2>${escapeHtml(blog.title)}</h2><div class="separator"></div>
+      <p class="meta-row">创建 ${formatTime(blog.createTime)}<br>修改 ${formatTime(blog.modifyTime)}<br>阅读 ${blog.accessCount} · 修订 ${blog.modifyCount}</p>
+      <div class="separator"></div><label>标签</label><input readonly value="${escapeHtml(tags)}"><a class="site-ticket back-ticket" href="${back}">返回列表</a>
+    </aside><button class="bubble" id="bubble" type="button" aria-label="展开或收起文章信息" aria-expanded="false">≡</button></div>
+    <main class="reader-workspace"><article class="reader-paper site-paper-panel"><div class="markdown">${renderMarkdown(blog.content)}</div></article>${controls}</main>`, uiScript, 'reader-body')
 }
 
 function editorForm(action: string, submitLabel: string, blog?: Blog) {
   const access = blog?.access ?? 'private'
-  return `<form class="editor-form" method="post" action="${action}">
-    ${blog ? '' : '<label>标题<input name="title" required maxlength="120"></label>'}
-    <label>标签<input name="tags" value="${escapeHtml(blog?.tags.join(', ') ?? '')}" placeholder="技术, cordis, 日记"></label>
-    <label>访问级别<select name="access">
-      ${accessOption('private', '私有（仅管理员）', access)}
-      ${accessOption('public', '公开', access)}
-      ${accessOption('protected', '密码保护', access)}
-    </select></label>
-    <label>访问密码<input name="password" type="password" placeholder="密码保护时填写；编辑留空表示不修改"></label>
-    <label>Markdown 正文<textarea name="content" rows="16" required>${escapeHtml(blog?.content ?? '')}</textarea></label>
-    <div class="editor-actions"><button type="submit">${submitLabel}</button><label class="upload">插入图片/文件<input class="media-input" type="file"></label></div>
-    <h3>实时预览</h3><div class="markdown preview">${renderMarkdown(blog?.content ?? '')}</div>
-  </form>`
+  return `<div class="editor-panel"><form class="editor-form site-paper-panel" method="post" action="${action}">
+      ${blog ? '' : '<label>标题<input name="title" required maxlength="120" placeholder="给这篇记录一个清楚的标题"></label>'}
+      <label>标签<input name="tags" value="${escapeHtml(blog?.tags.join(', ') ?? '')}" placeholder="技术, cordis, 日记"></label>
+      <label>访问级别<select name="access">${accessOption('private', '私有（仅管理员）', access)}${accessOption('public', '公开', access)}${accessOption('protected', '密码保护', access)}</select></label>
+      <label>访问密码<input name="password" type="password" placeholder="密码保护时填写；编辑留空表示不修改"></label>
+      <label>Markdown 正文<textarea name="content" required placeholder="从这里开始写作…">${escapeHtml(blog?.content ?? '')}</textarea></label>
+      <div class="editor-actions"><button class="site-ticket" type="submit">${submitLabel}</button><label class="upload site-ticket">插入图片/文件<input class="media-input" type="file"></label></div>
+    </form><section class="editor-preview site-paper-panel"><p class="site-kicker">LIVE PREVIEW</p><h2>实时预览</h2><div class="markdown preview">${renderMarkdown(blog?.content ?? '')}</div></section></div>`
+}
+
+function editorPage(runtime: Runtime) {
+  return documentPage('editor', '写博客', `${archiveHeader(runtime, true)}<main class="site-shell editor-page"><section class="site-page-hero"><div class="site-page-hero__copy"><p class="site-kicker">WRITING DESK · MARKDOWN</p><h1 class="site-page-title">写博客</h1><p class="site-page-description">左侧整理 Markdown，右侧确认最终阅读效果；保存后内容仍由 BlogService 与存储插件负责。</p></div><div class="site-page-hero__exhibit" aria-hidden="true"><span class="site-page-symbol" data-symbol="editor"></span></div></section>${editorForm('/blog', '发布博客')}</main>`, uiScript)
 }
 
 function protectedPage(runtime: Runtime, title: string) {
   return page(runtime, '密码保护', `
-    <section class="narrow"><h1>${escapeHtml(title)}</h1><p>这篇博客需要访问密码。</p>
+    <section class="narrow-card site-paper-panel"><p class="site-kicker">PROTECTED ARCHIVE</p><h1>${escapeHtml(title)}</h1><p>这篇博客需要访问密码。</p>
     <form method="get" action="/blog/${encodeURIComponent(title)}">
-      <input type="password" name="password" required autofocus><button>打开</button>
+      <div class="form-group"><label>访问密码</label><input type="password" name="password" required autofocus></div><button class="site-ticket">打开</button>
     </form></section>`, false)
 }
 
 function loginPage(runtime: Runtime) {
   if (!runtime.password) return page(runtime, '免登录模式', '<p>当前为仅限本机的免登录学习模式。</p>', true)
-  return page(runtime, '管理员登录', `
-    <section class="narrow"><h1>管理员登录</h1><form method="post" action="/login">
-      <label>账号<input name="username" required autofocus></label>
-      <label>密码<input type="password" name="password" required></label>
-      <button>登录</button>
-    </form></section>`, false)
+  return documentPage('login', 'GUCCANG/LOGIN', `<main class="auth-page"><section class="login-container site-paper-panel">
+    <div class="login-artifact" aria-hidden="true"><span class="site-symbol" data-symbol="account"></span><span class="site-status-mark">PRIVATE ENTRY</span></div>
+    <h1 class="login-title">登录</h1><div class="login-tabs"><button class="tab-button active" type="button">账号密码</button><button class="tab-button" type="button" disabled>短信登录</button><button class="tab-button" type="button" disabled>注册账号</button></div>
+    <form method="post" action="/login"><div class="form-group"><label>账号</label><input name="username" placeholder="请输入账号" required autofocus autocomplete="username"></div><div class="form-group"><label>密码</label><input type="password" name="password" placeholder="请输入密码" required autocomplete="current-password"></div><button class="login-button" type="submit">登 录</button></form>
+  </section></main>`, uiScript)
 }
 
 function sharePage(runtime: Runtime, title: string, url: string, days: number) {
   return page(runtime, '分享链接', `
-    <section class="narrow"><h1>分享“${escapeHtml(title)}”</h1>
+    <section class="narrow-card site-paper-panel"><p class="site-kicker">TEMPORARY READING TICKET</p><h1>分享“${escapeHtml(title)}”</h1>
       <p>链接 ${days} 天内有效，持有链接者无需登录即可阅读。</p>
-      <input data-share-url readonly value="${escapeHtml(url)}" onclick="this.select()">
+      <input class="share-url" data-share-url readonly value="${escapeHtml(url)}" onclick="this.select()">
       <p><a href="${escapeHtml(url)}">验证分享链接</a></p>
     </section>`, true)
 }
 
 function page(runtime: Runtime, title: string, body: string, admin: boolean) {
-  const auth = runtime.password
-    ? admin
-      ? '<form method="post" action="/logout"><button class="link-button">退出登录</button></form>'
-      : '<a href="/login">管理员登录</a>'
-    : '<span>本机免登录模式</span>'
-  return `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)} - Cordis Blog</title><style>${styles}</style></head>
-<body><header><a class="brand" href="/">Cordis Blog</a><nav><a href="/">文章</a>${auth}</nav></header>
-<main>${body}</main><script>${editorScript}</script></body></html>`
+  return documentPage('document', `${title} - Cordis Blog`, `${archiveHeader(runtime, admin)}<main class="auth-page">${body}</main>`, uiScript)
 }
 
-const editorScript = String.raw`
-document.querySelectorAll('.editor-form').forEach(function (form) {
-  var textarea = form.querySelector('textarea[name="content"]');
-  var preview = form.querySelector('.preview');
-  var timer;
-  if (textarea && preview) textarea.addEventListener('input', function () {
-    clearTimeout(timer);
-    timer = setTimeout(async function () {
-      var body = new URLSearchParams({ content: textarea.value });
-      var response = await fetch('/preview', { method: 'POST', body: body });
-      if (response.ok) preview.innerHTML = (await response.json()).html;
-    }, 180);
-  });
-  var media = form.querySelector('.media-input');
-  if (media && textarea) media.addEventListener('change', async function () {
-    var file = media.files && media.files[0];
-    if (!file) return;
-    var response = await fetch('/media?filename=' + encodeURIComponent(file.name), {
-      method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file
-    });
-    if (!response.ok) return alert(await response.text());
-    var result = await response.json();
-    var start = textarea.selectionStart; var end = textarea.selectionEnd;
-    textarea.setRangeText(result.markdown, start, end, 'end');
-    textarea.dispatchEvent(new Event('input'));
-  });
-});`
+function archiveHeader(runtime: Runtime, admin: boolean) {
+  return `<header class="library-header site-shell site-hanging-nav"><a class="library-brand" href="/main"><span>G</span><strong>BLOG</strong></a><nav>${admin ? '<a class="library-write" href="/editor">写博客</a>' : ''}<a href="/public">公开博客</a><a href="/main">返回主页</a>${authLink(runtime, admin)}</nav></header>`
+}
 
-const styles = `
-:root{color-scheme:light;--ink:#17202a;--muted:#667085;--paper:#f7f5ef;--card:#fff;--accent:#176b5b;--line:#dedbd2}
-*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,sans-serif}
-header{position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:center;padding:.8rem max(1rem,calc((100% - 64rem)/2));background:#fff;border-bottom:1px solid var(--line)}
-header nav{display:flex;gap:1rem;align-items:center}.brand{font-weight:800;color:var(--ink)}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
-main{max-width:64rem;margin:0 auto;padding:2rem 1rem 5rem}.hero{padding:2rem 0}.hero h1{font-size:clamp(2rem,6vw,4rem);margin:0}.hero p,.meta,.empty{color:var(--muted)}
-.search{display:flex;gap:.5rem;margin-bottom:1rem}.search input{flex:1}.tag-cloud,.tags{display:flex;gap:.65rem;flex-wrap:wrap;margin:.7rem 0 1.4rem}
-.card,.article,.editor,.narrow{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:1.25rem;margin:1rem 0;box-shadow:0 8px 24px #17202a0a}.card h2{margin:.1rem 0}
-input,textarea,select,button{font:inherit}input,textarea,select{width:100%;padding:.7rem;border:1px solid #bbb;border-radius:7px;background:#fff}textarea{font-family:ui-monospace,monospace;resize:vertical}
-button,.button,.upload{display:inline-block;border:0;border-radius:7px;padding:.65rem 1rem;background:var(--accent);color:#fff;cursor:pointer}.link-button{padding:0;background:none;color:var(--accent)}.danger{background:#a33}.danger-row,.editor-actions,.pagination{display:flex;gap:.7rem;align-items:center;justify-content:space-between;margin-top:1rem}
-label{display:block;margin:.8rem 0;font-weight:650}label input,label textarea,label select{margin-top:.3rem;font-weight:400}.upload input{display:none}.editor summary{cursor:pointer;font-weight:750}
-.markdown{margin-top:1.5rem}.markdown pre{overflow:auto;padding:1rem;background:#18212b;color:#e8eef3;border-radius:8px}.markdown code{font-family:ui-monospace,monospace}.markdown :not(pre)>code{padding:.1rem .3rem;background:#eceae3;border-radius:4px}.markdown img{max-width:100%;height:auto}.markdown blockquote{margin-left:0;padding-left:1rem;border-left:4px solid var(--accent);color:var(--muted)}
-.preview{min-height:6rem;padding:1rem;border:1px dashed #aaa;border-radius:8px}.narrow{max-width:32rem;margin:3rem auto}.pagination{justify-content:center}.pagination span{color:var(--muted)}
-@media(max-width:600px){.danger-row,.editor-actions,.pagination{align-items:stretch;flex-direction:column}.search{flex-direction:column}}
-`
+function authLink(runtime: Runtime, admin: boolean) {
+  if (!runtime.password) return '<span class="site-status-mark">LOCAL</span>'
+  return admin
+    ? '<form method="post" action="/logout"><button class="site-ticket" type="submit">退出</button></form>'
+    : '<a href="/login">登录</a>'
+}
+
+function documentPage(pageName: string, title: string, body: string, script = '', bodyClass = '') {
+  return `<!doctype html><html lang="zh-CN" data-page="${escapeHtml(pageName)}" data-theme="classic"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='28' fill='%23c84f35'/%3E%3Ctext x='32' y='42' text-anchor='middle' font-size='31' fill='white'%3EG%3C/text%3E%3C/svg%3E"><style>${uiStyles}</style></head><body${bodyClass ? ` class="${escapeHtml(bodyClass)}"` : ''}>${body}${script ? `<script>${script}</script>` : ''}</body></html>`
+}
 
 function accessOption(value: BlogAccess, label: string, current: BlogAccess) {
   return `<option value="${value}"${current === value ? ' selected' : ''}>${label}</option>`
@@ -576,6 +706,12 @@ function accessLabel(access: BlogAccess) {
 function formatTime(value: string) {
   const date = new Date(value)
   return Number.isNaN(date.valueOf()) ? escapeHtml(value) : escapeHtml(date.toLocaleString('zh-CN'))
+}
+
+function formatClock(value: string) {
+  const date = new Date(value)
+  if (Number.isNaN(date.valueOf())) return escapeHtml(value)
+  return escapeHtml(date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }))
 }
 
 function parseAccess(value: string | null): BlogAccess | undefined {
@@ -679,7 +815,10 @@ function numberParam(url: URL, name: string): number | undefined {
 }
 
 function cleanFilename(filename: string) {
-  const cleaned = filename.replace(/[\u0000-\u001f<>:"/\\|?*]/g, '_').trim()
+  const cleaned = [...filename]
+    .map(char => char.charCodeAt(0) < 32 || '<>:"/\\|?*'.includes(char) ? '_' : char)
+    .join('')
+    .trim()
   return cleaned.slice(0, 120) || 'asset'
 }
 
