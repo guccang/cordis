@@ -200,6 +200,15 @@ async function main() {
     password: 'article-pass',
     tags: ['guide'],
   })
+  const largeContent = `# 大文档\n\n${'分块阅读测试行。\n'.repeat(24_000)}LARGE-END-MARKER`
+  await root.blog.create('large-guide', largeContent, {
+    access: 'public',
+    tags: ['guide', 'large'],
+  })
+  await root.blog.create('large-private-guide', largeContent, {
+    access: 'private',
+    tags: ['guide', 'large'],
+  })
 
   const secureReady = new Promise<string>((resolve) => root.once('blog/web-ready', resolve))
   const secureWebFiber = root.plugin(webUi, {
@@ -216,13 +225,28 @@ async function main() {
   assert(!guestHome.includes('private-guide'))
   const publicRoom = await (await fetch(`${secureURL}/public`)).text()
   assert(publicRoom.includes('PUBLIC READING ROOM'))
+  assert(publicRoom.includes('id="blog-container"'))
   assert(publicRoom.includes('public-guide'))
   assert(!publicRoom.includes('private-guide'))
+  const largeReaderHtml = await (await fetch(`${secureURL}/get?blogname=large-guide`)).text()
+  assert(largeReaderHtml.includes('data-large-blog="true"'))
+  assert(largeReaderHtml.includes('id="largeBlogControls"'))
+  assert(!largeReaderHtml.includes('LARGE-END-MARKER'))
+  const guestTagPage = await (await fetch(`${secureURL}/tag?tag=guide`)).text()
+  assert(guestTagPage.includes('data-page="tags"'))
+  assert(guestTagPage.includes('public-guide'))
+  assert(!guestTagPage.includes('private-guide'))
   const publicAlias = await (await fetch(`${secureURL}/get?blogname=public-guide`)).text()
+  assert(publicAlias.includes('data-page="get-public"'))
   assert(publicAlias.includes('任何人'))
   assert.equal((await fetch(`${secureURL}/blog/private-guide`)).status, 404)
-  assert.equal((await fetch(`${secureURL}/blog/password-guide?password=wrong`)).status, 404)
-  const protectedHtml = await (await fetch(`${secureURL}/blog/password-guide?password=article-pass`)).text()
+  const passwordPrompt = await (await fetch(`${secureURL}/get?blogname=password-guide`)).text()
+  assert(passwordPrompt.includes('data-page="diary-password"'))
+  assert(passwordPrompt.includes('name="diary_pwd"'))
+  const passwordError = await (await fetch(`${secureURL}/get?blogname=password-guide&diary_pwd=wrong`)).text()
+  assert(passwordError.includes('data-page="diary-password-error"'))
+  assert(passwordError.includes('密码错误'))
+  const protectedHtml = await (await fetch(`${secureURL}/get?blogname=password-guide&diary_pwd=article-pass`)).text()
   assert(protectedHtml.includes('访客输入文章密码后可读'))
 
   const badLogin = await fetch(`${secureURL}/login`, {
@@ -242,18 +266,96 @@ async function main() {
   const cookie = goodLogin.headers.get('set-cookie')?.split(';', 1)[0]
   assert(cookie)
 
-  const adminHome = await (await fetch(secureURL, { headers: { cookie } })).text()
+  const adminHome = await (await fetch(`${secureURL}/?q=private-guide`, { headers: { cookie } })).text()
   assert(adminHome.includes('private-guide'))
-  for (const route of ['/main', '/link', '/editor', '/search?q=guide', '/list', '/tags']) {
+  const portalHtml = await (await fetch(`${secureURL}/main`, { headers: { cookie } })).text()
+  assert.equal((portalHtml.match(/class="quick-item(?: primary)?"/g) ?? []).length, 6)
+  assert(portalHtml.includes('id="moreMenuButton"'))
+  assert(portalHtml.includes('class="daily-quote"'))
+  assert(portalHtml.includes('class="recent-preview"'))
+  const pasteDemoResponse = await fetch(`${secureURL}/image-paste-demo`, { headers: { cookie } })
+  assert.match(pasteDemoResponse.headers.get('content-security-policy') ?? '', /img-src[^;]*blob:/)
+  assert((await pasteDemoResponse.text()).includes('data-page="image-paste-demo"'))
+
+  // 登录后的文章详情不是只读接口演示，而是与 go_blog 一致的文章工作台：
+  // 侧栏负责元数据/权限，主区域负责编辑、双栏和预览三种视图。
+  const workspaceHtml = await (await fetch(`${secureURL}/blog/private-guide`, {
+    headers: { cookie },
+  })).text()
+  assert(workspaceHtml.includes('data-page="get"'))
+  assert(workspaceHtml.includes('id="articleEditor"'))
+  assert(workspaceHtml.includes('data-view-mode="editor-only"'))
+  assert(workspaceHtml.includes('data-view-mode="split"'))
+  assert(workspaceHtml.includes('data-view-mode="preview-only"'))
+  assert(workspaceHtml.includes('data-mobile-view-toggle'))
+  assert.match(workspaceHtml, /form="articleEditor"[^>]+name="access"/)
+  assert(workspaceHtml.includes('管理员私有资料'))
+  const largeWorkspaceHtml = await (await fetch(`${secureURL}/blog/large-guide`, {
+    headers: { cookie },
+  })).text()
+  assert(largeWorkspaceHtml.includes('大文档只读模式'))
+  assert(largeWorkspaceHtml.includes('data-large-blog="true"'))
+  assert(!largeWorkspaceHtml.includes('class="media-input"'))
+  assert(!largeWorkspaceHtml.includes('LARGE-END-MARKER'))
+
+  for (const route of ['/index', '/main', '/link', '/editor', '/image-paste-demo', '/search?match=guide', '/tag?tag=guide', '/list', '/tags']) {
     const response = await fetch(`${secureURL}${route}`, { headers: { cookie } })
     assert.equal(response.status, 200, `${route} 应返回完整页面`)
     assert((await response.text()).includes('data-theme="classic"'))
   }
+  const archiveHtml = await (await fetch(`${secureURL}/link`, { headers: { cookie } })).text()
+  assert(archiveHtml.includes('data-page="link"'))
+  assert(archiveHtml.includes('class="library-intro site-page-hero"'))
+  assert(archiveHtml.includes('id="blogContainer"'))
+  assert(archiveHtml.includes('id="blogFilterBar"'))
+  assert(archiveHtml.includes('id="search-command-select"'))
+  assert(archiveHtml.includes('id="loadMoreBlogs"'))
+  assert(archiveHtml.includes('class="blog-card-preview"'))
+  const queryHtml = await (await fetch(`${secureURL}/search?match=guide`, { headers: { cookie } })).text()
+  assert(queryHtml.includes('data-page="search"'))
+  assert(queryHtml.includes('id="searchPageForm"'))
+  assert(queryHtml.includes('class="search-result"'))
+
   const apiPage = await (await fetch(`${secureURL}/api/blogs?q=guide&limit=2`, {
     headers: { cookie },
   })).json() as { total: number; items: Array<{ title: string }> }
   assert(apiPage.total >= 3)
   assert.equal(apiPage.items.length, 2)
+
+  const summaryPage = await (await fetch(`${secureURL}/api/blogs/page?limit=2`, { headers: { cookie } })).json() as {
+    items: Array<{ title: string; url: string }>
+    has_more: boolean
+  }
+  assert.equal(summaryPage.items.length, 2)
+  assert(summaryPage.items.every(item => item.url.startsWith('/get?blogname=')))
+  assert.equal(summaryPage.has_more, true)
+
+  const ftsPage = await (await fetch(`${secureURL}/api/blogs/fts?q=${encodeURIComponent('公开')}`, {
+    headers: { cookie },
+  })).json() as { items: Array<{ title: string; snippet: string }>; next_offset: number }
+  assert(ftsPage.items.some(item => item.title === 'public-guide' && item.snippet.includes('任何人')))
+  assert.equal(ftsPage.next_offset, ftsPage.items.length)
+
+  const compatSave = await fetch(`${secureURL}/save`, {
+    method: 'POST',
+    headers: { cookie },
+    body: new URLSearchParams({ title: 'compat-post', content: '兼容保存接口。', authtype: 'private', tags: '兼容|接口' }),
+  })
+  assert.equal(await compatSave.text(), 'save successfully! ret=0')
+  const compatModify = await fetch(`${secureURL}/modify`, {
+    method: 'POST',
+    headers: { cookie },
+    body: new URLSearchParams({ title: 'compat-post', content: '兼容修改接口。', auth_type: 'public', tags: '兼容|修改' }),
+  })
+  assert.equal(await compatModify.text(), 'Content received successfully! ret=0')
+  assert.equal((await root.blog.read('compat-post'))?.access, 'public')
+  const compatDelete = await fetch(`${secureURL}/delete`, {
+    method: 'POST',
+    headers: { cookie },
+    body: new URLSearchParams({ title: 'compat-post' }),
+  })
+  assert.equal(await compatDelete.text(), 'Content received successfully! ret=0')
+  assert.equal(await root.blog.read('compat-post'), undefined)
 
   const previewResponse = await fetch(`${secureURL}/preview`, {
     method: 'POST',
@@ -273,6 +375,39 @@ async function main() {
   const sharedHtml = await (await fetch(shareURL)).text()
   assert(sharedHtml.includes('管理员私有资料'))
 
+  const publicShare = await (await fetch(`${secureURL}/api/createshare`, {
+    method: 'POST',
+    headers: { cookie },
+    body: new URLSearchParams({ blogname: 'public-guide' }),
+  })).json() as { mode: string; url: string }
+  assert.equal(publicShare.mode, 'public')
+  assert((await (await fetch(publicShare.url)).text()).includes('任何人'))
+  const privateShare = await (await fetch(`${secureURL}/api/createshare`, {
+    method: 'POST',
+    headers: { cookie },
+    body: new URLSearchParams({ blogname: 'private-guide' }),
+  })).json() as { mode: string; url: string; pwd: string }
+  assert.equal(privateShare.mode, 'protected')
+  assert(privateShare.pwd)
+  assert((await (await fetch(privateShare.url)).text()).includes('管理员私有资料'))
+  const largePrivateShare = await (await fetch(`${secureURL}/api/createshare`, {
+    method: 'POST',
+    headers: { cookie },
+    body: new URLSearchParams({ blogname: 'large-private-guide' }),
+  })).json() as { url: string }
+  const largeSharedHtml = await (await fetch(largePrivateShare.url)).text()
+  assert(largeSharedHtml.includes('data-large-blog="true"'))
+  assert(largeSharedHtml.includes('data-content-url='))
+  assert(!largeSharedHtml.includes('LARGE-END-MARKER'))
+  const largeShareLocation = new URL(largePrivateShare.url)
+  const sharedLargeChunk = await fetch(`${secureURL}/api/blog/content?${new URLSearchParams({
+    blogname: 'large-private-guide',
+    share: largeShareLocation.searchParams.get('name') ?? '',
+    key: largeShareLocation.searchParams.get('pwd') ?? '',
+  })}`)
+  assert.equal(sharedLargeChunk.status, 200)
+  assert.equal(((await sharedLargeChunk.json()) as { has_more: boolean }).has_more, true)
+
   const mediaUpload = await fetch(`${secureURL}/media?filename=${encodeURIComponent('pixel.png')}`, {
     method: 'POST',
     headers: { cookie, 'content-type': 'image/png' },
@@ -284,12 +419,47 @@ async function main() {
   const mediaGet = await fetch(`${secureURL}${media.url}`)
   assert.equal(mediaGet.status, 200)
   assert.equal(mediaGet.headers.get('content-type'), 'image/png')
-  const mediaViewer = await fetch(`${secureURL}${media.viewUrl}`)
+  const mediaViewer = await fetch(`${secureURL}${media.viewUrl}`, { headers: { cookie } })
   assert.equal(mediaViewer.status, 200)
   const mediaViewerHtml = await mediaViewer.text()
   assert(mediaViewerHtml.includes('附件预览'))
   assert(mediaViewerHtml.includes('pixel.png'))
   assert(mediaViewerHtml.includes(media.url))
+
+  const multipart = new FormData()
+  multipart.append('file', new Blob(['# 兼容媒体预览\n\nMarkdown 文件。'], { type: 'text/markdown' }), 'guide.md')
+  const multipartUpload = await fetch(`${secureURL}/api/media/upload`, {
+    method: 'POST',
+    headers: { cookie },
+    body: multipart,
+  })
+  assert.equal(multipartUpload.status, 200)
+  const multipartMedia = await multipartUpload.json() as { url: string; name: string; mime_type: string; is_image: boolean }
+  assert.equal(multipartMedia.name, 'guide.md')
+  assert.equal(multipartMedia.mime_type, 'text/markdown')
+  assert.equal(multipartMedia.is_image, false)
+  const multipartViewer = await (await fetch(`${secureURL}${multipartMedia.url}`, { headers: { cookie } })).text()
+  assert(multipartViewer.includes('guide.md'))
+  assert(multipartViewer.includes('兼容媒体预览'))
+
+  const htmlMultipart = new FormData()
+  htmlMultipart.append('file', new Blob(['<!doctype html><h1>隔离预览</h1><script>document.body.dataset.executed="yes"</script>'], {
+    type: 'text/html',
+  }), 'preview.html')
+  const htmlUpload = await fetch(`${secureURL}/api/media/upload`, {
+    method: 'POST',
+    headers: { cookie },
+    body: htmlMultipart,
+  })
+  assert.equal(htmlUpload.status, 200)
+  const htmlMedia = await htmlUpload.json() as { id: string; url: string }
+  const htmlViewer = await (await fetch(`${secureURL}${htmlMedia.url}`, { headers: { cookie } })).text()
+  assert(htmlViewer.includes(`/media/render/${htmlMedia.id}`))
+  assert.equal((await fetch(`${secureURL}/media/render/${htmlMedia.id}`)).status, 401)
+  const htmlRender = await fetch(`${secureURL}/media/render/${htmlMedia.id}`, { headers: { cookie } })
+  assert.equal(htmlRender.status, 200)
+  assert(htmlRender.headers.get('content-security-policy')?.startsWith('sandbox '))
+  assert((await htmlRender.text()).includes('隔离预览'))
 
   const contentChunk = await (await fetch(`${secureURL}/api/content?title=public-guide&size=1024`)).json() as {
     content: string
@@ -297,9 +467,26 @@ async function main() {
   }
   assert(contentChunk.content.includes('公开指南'))
   assert.equal(contentChunk.hasMore, false)
+  const compatChunk = await (await fetch(`${secureURL}/api/blog/content?blogname=public-guide`, {
+    headers: { cookie },
+  })).json() as { content: string; next_offset: number; has_more: boolean; total_bytes: number }
+  assert(compatChunk.content.includes('公开指南'))
+  assert.equal(compatChunk.has_more, false)
+  assert(compatChunk.total_bytes >= compatChunk.next_offset)
+  const largeChunk = await (await fetch(`${secureURL}/api/blog/content?blogname=large-guide`)).json() as {
+    content: string
+    next_offset: number
+    has_more: boolean
+    total_bytes: number
+  }
+  assert.equal(largeChunk.has_more, true)
+  assert(largeChunk.next_offset > 0 && largeChunk.next_offset < largeChunk.total_bytes)
+  assert(Buffer.byteLength(largeChunk.content, 'utf8') <= 128 * 1024)
+  assert.equal(largeChunk.total_bytes, Buffer.byteLength(largeContent, 'utf8'))
+  assert(!largeChunk.content.includes('LARGE-END-MARKER'))
 
   await secureWebFiber.dispose()
-  success('登录隔离、密码文章、Markdown 预览、分页 API、限时分享和媒体上传均通过真实 HTTP 验收')
+  success('登录隔离、密码文章、大文档分块、Markdown 预览、分页 API、限时分享和媒体上传均通过真实 HTTP 验收')
 
   // 第 7 幕(可选):AI 摘要插件消费 07 的 llm 服务。
   if (process.env.DEEPSEEK_API_KEY) {

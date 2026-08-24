@@ -18,6 +18,7 @@ go blog-agent 的博客主链路实际解决了这些问题：
 - 标签、全文搜索、最近修改排序和分页；
 - 临时分享链接、访问与修改次数；
 - 图片和小文件上传；
+- 原文件名媒体预览、截图粘贴交互试验；
 - 大文章分块读取和 JSON 查询接口；
 - 内容变更 Hook，供 AI、统计和审计等外围能力订阅。
 
@@ -60,6 +61,10 @@ Markdown 渲染器不会显示该注释。旧版没有元数据行的 `.md` 会�
 不需要迁移脚本；第一次编辑后自动写成新格式。保存采用同目录临时文件加 rename，
 不会把半截正文暴露给读者。
 
+超过 256 KiB 的非密码、非日记文章会自动进入与 go_blog 一致的只读大文档模式：
+首屏 HTML 不嵌入整篇正文，而是通过 `/api/blog/content` 每次读取最多 128 KiB，
+读者点击“加载更多”继续追加内容，避免超长 Markdown 阻塞页面渲染。
+
 ### 权限
 
 | 类型 | 访客 | 已登录管理员 |
@@ -92,9 +97,42 @@ auth:
 会先转义，链接拒绝 `javascript:` 等危险协议。编辑器输入时调用 `/preview`
 获得同一渲染结果。
 
-媒体接口允许 PNG/JPEG/GIF/WebP/AVIF、TXT/Markdown/CSV/JSON、PDF 和 ZIP，
+媒体接口允许 PNG/JPEG/GIF/WebP/AVIF、TXT/Markdown/HTML/CSV/JSON/XML/YAML、PDF 和 ZIP，
 默认单文件上限 10 MiB。服务端依据 MIME 白名单生成随机文件名，不使用上传者
-提供的路径。
+提供的路径。随机名负责避免覆盖，旁车元数据保留用户看到的原文件名和 MIME；
+文本附件进入独立预览页，HTML 原文件按附件下载，避免在博客登录域直接执行脚本。
+管理员预览 HTML 时由 `/media/render/<id>` 在独立 CSP sandbox 中渲染，附件脚本
+无法读取博客页面或登录态。
+
+`/image-paste-demo` 是不落盘的浏览器交互试验：可以把截图粘贴或拖入编辑区，
+观察 Markdown 引用插入、状态反馈和预览效果，再决定是否在正式文章中上传。
+
+### 页面与 go_blog 兼容路径
+
+| 路径 | 用途 |
+|---|---|
+| `/main` | 个人知识入口与最近文章 |
+| `/link` | 管理档案、搜索、标签和分页 |
+| `/public` | 只显示公开文章的阅读室 |
+| `/search?match=` | 独立全文检索页与正文摘要结果 |
+| `/tag?tag=`、`/tag/<标签>` | go_blog 风格的标签文章索引 |
+| `/list`、`/tags` | 全部文章和全部标签的统一索引页 |
+| `/get?blogname=` | go_blog 风格的文章阅读地址 |
+| `/get?blogname=&diary_pwd=` | 密码文章验证及错误反馈页 |
+| `/editor` | Markdown 双栏写作工作台 |
+| `/image-paste-demo` | 截图粘贴与拖入的无持久化试验页 |
+| `/media/<id>/view`、`/media/view/<id>` | 新旧两种媒体预览地址 |
+| `/media/render/<id>` | 在隔离沙箱中渲染 HTML 附件 |
+| `/index` | go_blog 风格的登录入口 |
+
+`/main` 复用 go_blog 的六列行动签、两列近期阅读、“更多”菜单和每日一言布局；
+六个入口全部连接本案例已有的写作、档案、公开阅读、标签、搜索和图片粘贴功能，
+不会展示未实现的目标、锻炼或产品库入口。近期阅读直接使用文章正文生成安全摘要。
+
+本案例只复刻 go_blog 的博客边界。`/register` 的多账号注册没有搬入，因为当前
+配置明确采用单管理员；旧 `/statics?filename=` 可读取任意服务器文件，也没有保留，
+统一改走带 MIME 白名单和随机 ID 的 `/media`。剪贴板、PI、目标、锻炼、读书、
+商品、工具、配置和账号管理属于参考工程中的其他模块，不伪装成博客能力。
 
 ### 主要 API
 
@@ -106,6 +144,12 @@ auth:
 | `POST /preview` | 安全 Markdown 实时预览 |
 | `POST /media?filename=` | 登录后上传媒体 |
 | `GET /media/<id>` | 读取媒体 |
+| `POST /api/media/upload` | 兼容 go_blog 的 multipart 文件上传 |
+| `GET /api/blogs/page` | 兼容主页增量加载的摘要结构 |
+| `GET /api/blogs/fts?q=` | 兼容本地全文检索结果结构 |
+| `GET /api/blog/content?blogname=` | 兼容 snake_case 的大文章分块结构 |
+| `POST /save`、`/modify`、`/delete` | 兼容 go_blog 的表单写接口 |
+| `POST /api/createshare`、`GET /getshare` | 兼容公开/临时分享工作流 |
 
 未登录 API 只返回 public 内容；登录 Cookie 下可以查询全部内容。
 
@@ -167,6 +211,7 @@ corepack yarn lint
 ```
 
 `tests/scenario.ts` 通过真实 HTTP 请求验收登录隔离、三种访问级别、标签和分页、
-Markdown/XSS 边界、限时分享、媒体上传、大文章 API、存储向后兼容和并发写保护。
+Markdown/XSS 边界、限时分享、原生与兼容媒体上传、大文章 API、go_blog 路径兼容、
+存储向后兼容和并发写保护。
 `tests/config-reload.ts` 验收同一 Node 进程内切换存储目录、下线/恢复 Web UI 和
 释放旧端口。
