@@ -214,6 +214,12 @@ async function main() {
   const guestHome = await (await fetch(secureURL)).text()
   assert(guestHome.includes('public-guide'))
   assert(!guestHome.includes('private-guide'))
+  const publicRoom = await (await fetch(`${secureURL}/public`)).text()
+  assert(publicRoom.includes('PUBLIC READING ROOM'))
+  assert(publicRoom.includes('public-guide'))
+  assert(!publicRoom.includes('private-guide'))
+  const publicAlias = await (await fetch(`${secureURL}/get?blogname=public-guide`)).text()
+  assert(publicAlias.includes('任何人'))
   assert.equal((await fetch(`${secureURL}/blog/private-guide`)).status, 404)
   assert.equal((await fetch(`${secureURL}/blog/password-guide?password=wrong`)).status, 404)
   const protectedHtml = await (await fetch(`${secureURL}/blog/password-guide?password=article-pass`)).text()
@@ -226,6 +232,9 @@ async function main() {
   assert.equal(badLogin.status, 401)
   const goodLogin = await fetch(`${secureURL}/login`, {
     method: 'POST',
+    // 浏览器原生表单在本机文件/特殊导航上下文中可能发送 Origin: null；
+    // 仅回环地址允许这种来源，确保真实浏览器登录不会被 CSRF 检查误伤。
+    headers: { origin: 'null' },
     redirect: 'manual',
     body: new URLSearchParams({ username: 'admin', password: 'admin-pass' }),
   })
@@ -235,6 +244,11 @@ async function main() {
 
   const adminHome = await (await fetch(secureURL, { headers: { cookie } })).text()
   assert(adminHome.includes('private-guide'))
+  for (const route of ['/main', '/link', '/editor', '/search?q=guide', '/list', '/tags']) {
+    const response = await fetch(`${secureURL}${route}`, { headers: { cookie } })
+    assert.equal(response.status, 200, `${route} 应返回完整页面`)
+    assert((await response.text()).includes('data-theme="classic"'))
+  }
   const apiPage = await (await fetch(`${secureURL}/api/blogs?q=guide&limit=2`, {
     headers: { cookie },
   })).json() as { total: number; items: Array<{ title: string }> }
@@ -265,11 +279,17 @@ async function main() {
     body: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
   })
   assert.equal(mediaUpload.status, 201)
-  const media = await mediaUpload.json() as { url: string; markdown: string }
+  const media = await mediaUpload.json() as { url: string; viewUrl: string; markdown: string }
   assert(media.markdown.startsWith('![pixel.png]'))
   const mediaGet = await fetch(`${secureURL}${media.url}`)
   assert.equal(mediaGet.status, 200)
   assert.equal(mediaGet.headers.get('content-type'), 'image/png')
+  const mediaViewer = await fetch(`${secureURL}${media.viewUrl}`)
+  assert.equal(mediaViewer.status, 200)
+  const mediaViewerHtml = await mediaViewer.text()
+  assert(mediaViewerHtml.includes('附件预览'))
+  assert(mediaViewerHtml.includes('pixel.png'))
+  assert(mediaViewerHtml.includes(media.url))
 
   const contentChunk = await (await fetch(`${secureURL}/api/content?title=public-guide&size=1024`)).json() as {
     content: string

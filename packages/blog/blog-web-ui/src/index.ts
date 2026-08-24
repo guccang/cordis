@@ -54,6 +54,12 @@ interface ShareGrant {
   remaining: number
 }
 
+interface MediaMetadata {
+  filename: string
+  contentType: string
+  size: number
+}
+
 interface Runtime {
   ctx: Context
   config: Config
@@ -171,6 +177,9 @@ async function handle(runtime: Runtime, req: IncomingMessage, res: ServerRespons
   }
   if (method === 'POST' && segments[0] === 'media' && segments.length === 1) {
     return uploadMedia(runtime, req, res, url)
+  }
+  if (method === 'GET' && segments[0] === 'media' && segments[2] === 'view' && segments.length === 3) {
+    return renderMediaViewer(runtime, res, segments[1])
   }
   if (method === 'GET' && segments[0] === 'media' && segments.length === 2) {
     return serveMedia(runtime, res, segments[1])
@@ -431,9 +440,12 @@ async function uploadMedia(runtime: Runtime, req: IncomingMessage, res: ServerRe
   const id = `${randomBytes(16).toString('hex')}.${extension}`
   await writeFile(join(runtime.mediaDir, id), body, { flag: 'wx' })
   const originalName = cleanFilename(url.searchParams.get('filename') ?? `asset.${extension}`)
+  const metadata: MediaMetadata = { filename: originalName, contentType, size: body.length }
+  await writeFile(join(runtime.mediaDir, `${id}.meta.json`), JSON.stringify(metadata), { flag: 'wx' })
   json(res, {
     id,
     url: `/media/${id}`,
+    viewUrl: `/media/${id}/view`,
     filename: originalName,
     markdown: contentType.startsWith('image/')
       ? `![${originalName}](/media/${id})`
@@ -457,6 +469,33 @@ async function serveMedia(runtime: Runtime, res: ServerResponse, id: string) {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new HttpError(404, '媒体不存在')
     throw error
+  }
+}
+
+async function renderMediaViewer(runtime: Runtime, res: ServerResponse, id: string) {
+  if (!runtime.mediaDir || !/^[a-f\d]{32}\.[a-z\d]+$/.test(id)) throw new HttpError(404, '媒体不存在')
+  const file = join(runtime.mediaDir, id)
+  try {
+    const [body, info] = await Promise.all([readFile(file), stat(file)])
+    if (!info.isFile()) throw new HttpError(404, '媒体不存在')
+    const extension = id.slice(id.lastIndexOf('.') + 1)
+    const metadata = await readMediaMetadata(runtime.mediaDir, id)
+    const contentType = metadata?.contentType ?? mediaTypes[extension] ?? 'application/octet-stream'
+    const display = mediaPreview(id, extension, contentType, body)
+    html(res, mediaViewerPage(id, metadata?.filename ?? id, contentType, info.size, extension.toUpperCase(), display))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new HttpError(404, '媒体不存在')
+    throw error
+  }
+}
+
+async function readMediaMetadata(mediaDir: string, id: string): Promise<MediaMetadata | undefined> {
+  try {
+    const value = JSON.parse(await readFile(join(mediaDir, `${id}.meta.json`), 'utf8')) as Partial<MediaMetadata>
+    if (typeof value.filename !== 'string' || typeof value.contentType !== 'string' || typeof value.size !== 'number') return
+    return { filename: cleanFilename(value.filename), contentType: value.contentType, size: value.size }
+  } catch {
+    // 兼容升级前已上传、没有旁车元数据的媒体文件。
   }
 }
 
@@ -612,6 +651,24 @@ function indexPage(
   </main>`, uiScript)
 }
 
+function mediaViewerPage(id: string, name: string, contentType: string, size: number, typeLabel: string, display: string) {
+  return documentPage('media-viewer', `${name} · 文件预览`, `<main class="viewer-shell"><header class="viewer-header site-hanging-nav"><div class="file-identity"><span class="viewer-symbol site-symbol" data-symbol="article" aria-hidden="true"></span><span class="file-type" aria-hidden="true">${escapeHtml(typeLabel)}</span><div class="file-heading"><p>附件预览</p><h1>${escapeHtml(name)}</h1><span>${escapeHtml(contentType)} · ${formatBytes(size)}</span></div></div><nav class="viewer-actions"><button class="quiet-action" type="button" onclick="history.back()">返回正文</button><a class="download-action" href="/media/${encodeURIComponent(id)}" download="${escapeHtml(name)}">下载原文件</a></nav></header><section class="viewer-stage site-paper-panel">${display}</section></main>`, uiScript, 'media-viewer-page')
+}
+
+function mediaPreview(id: string, extension: string, contentType: string, body: Buffer) {
+  const source = `/media/${encodeURIComponent(id)}`
+  if (contentType.startsWith('image/')) return `<div class="viewer-render image-preview"><img src="${source}" alt="${escapeHtml(id)}"></div>`
+  if (contentType === 'application/pdf') return `<iframe class="viewer-frame" src="${source}" title="${escapeHtml(id)}"></iframe>`
+  if (extension === 'md') return `<article class="viewer-render markdown">${renderMarkdown(body.toString('utf8'))}</article>`
+  if (extension === 'json') {
+    let content = body.toString('utf8')
+    try { content = JSON.stringify(JSON.parse(content), null, 2) } catch {}
+    return `<pre class="viewer-render text-preview"><code>${escapeHtml(content)}</code></pre>`
+  }
+  if (contentType.startsWith('text/')) return `<pre class="viewer-render text-preview"><code>${escapeHtml(body.toString('utf8'))}</code></pre>`
+  return `<div class="site-empty-state"><span class="site-symbol" data-symbol="article"></span><h3>此文件需要下载后查看</h3><a class="site-ticket" href="${source}" download>下载文件</a></div>`
+}
+
 function articlePage(runtime: Runtime, blog: Blog, admin: boolean, shared = false) {
   const tags = blog.tags.map(tag => `#${escapeHtml(tag)}`).join(' · ')
   const controls = admin && !shared ? `
@@ -646,8 +703,14 @@ function editorForm(action: string, submitLabel: string, blog?: Blog) {
     </form><section class="editor-preview site-paper-panel"><p class="site-kicker">LIVE PREVIEW</p><h2>实时预览</h2><div class="markdown preview">${renderMarkdown(blog?.content ?? '')}</div></section></div>`
 }
 
-function editorPage(runtime: Runtime) {
-  return documentPage('editor', '写博客', `${archiveHeader(runtime, true)}<main class="site-shell editor-page"><section class="site-page-hero"><div class="site-page-hero__copy"><p class="site-kicker">WRITING DESK · MARKDOWN</p><h1 class="site-page-title">写博客</h1><p class="site-page-description">左侧整理 Markdown，右侧确认最终阅读效果；保存后内容仍由 BlogService 与存储插件负责。</p></div><div class="site-page-hero__exhibit" aria-hidden="true"><span class="site-page-symbol" data-symbol="editor"></span></div></section>${editorForm('/blog', '发布博客')}</main>`, uiScript)
+function editorPage(_runtime: Runtime) {
+  return documentPage('markdown-editor', '写博客 · GUCCANG', `<form class="writing-shell editor-form" method="post" action="/blog">
+    <header class="writing-header site-hanging-nav"><a class="brand-back" href="/main"><span>G</span> 内容工作台</a><div class="header-actions"><label class="quiet-action upload">试用图片粘贴<input class="media-input" type="file" accept="image/*,.txt,.md,.csv,.json,.zip,.pdf"></label><button class="save-action" type="submit">保存博客</button></div></header>
+    <section class="article-meta site-page-hero"><div class="site-page-hero__copy"><p class="section-kicker site-kicker">新建博客</p><input id="title" name="title" placeholder="给这篇内容起个标题" aria-label="博客标题" required maxlength="120"><input id="tags" name="tags" placeholder="添加标签，用 | 分隔" aria-label="博客标签"></div><div class="site-page-hero__exhibit" aria-hidden="true"><span class="site-page-symbol" data-symbol="editor"></span></div></section>
+    <details class="access-panel site-paper-panel"><summary><span>访问设置</span><small>私有、公开和密码保护</small></summary><div class="access-grid"><fieldset><legend>可见范围</legend><label class="choice"><input type="radio" name="access" value="private" checked><span>私有</span><small>仅管理员可见</small></label><label class="choice"><input type="radio" name="access" value="public"><span>公开</span><small>任何人可访问</small></label></fieldset><fieldset><legend>额外保护</legend><label class="choice"><input type="radio" name="access" value="protected"><span>访问密码</span><small>访客输入密码后阅读</small></label></fieldset><div class="password-field"><label for="editor-password">访问密码</label><input id="editor-password" type="password" name="password" placeholder="选择密码保护后填写"><small>密码只在服务端校验，不会进入页面数据。</small></div></div></details>
+    <nav class="writing-toolbar site-paper-panel" aria-label="Markdown 工具栏"><div class="format-tools"><button type="button" data-format="bold"><b>B</b></button><button type="button" data-format="italic"><i>I</i></button><button type="button" data-format="heading">H</button><button type="button" data-format="link">链接</button><button type="button" data-format="image">图片链接</button><label class="upload-image-action upload">上传文件<input class="media-input" type="file" accept="image/*,.txt,.md,.csv,.json,.zip,.pdf"></label><button type="button" data-format="code">&lt;/&gt;</button><button type="button" data-format="list">列表</button><button type="button" data-format="quote">引用</button></div><div class="view-switcher" aria-label="显示模式"><button class="view-mode-btn" data-view-mode="editor-only" type="button">编辑</button><button class="view-mode-btn active" data-view-mode="split" type="button">双栏</button><button class="view-mode-btn" data-view-mode="preview-only" type="button">预览</button></div></nav>
+    <section class="editor-content site-paper-panel" data-editor-view="split"><div class="editor-wrapper"><div class="pane-title"><span class="pane-dot"></span> Markdown <span class="word-count">0 字符</span></div><textarea class="editor" name="content" spellcheck="false" aria-label="博客正文" required></textarea><p class="paste-hint">支持图片、TXT、Markdown、HTML、CSV、JSON、XML、YAML、ZIP、PDF（最大 10MB）；也可粘贴截图或拖入文件，上传后会自动插入 Markdown。</p></div><div class="preview-wrapper"><div class="pane-title">阅读预览 <span class="preview-badge">实时</span></div><div class="markdown preview"></div></div></section>
+  </form>`, uiScript, 'workspace-page')
 }
 
 function protectedPage(runtime: Runtime, title: string) {
@@ -660,11 +723,11 @@ function protectedPage(runtime: Runtime, title: string) {
 
 function loginPage(runtime: Runtime) {
   if (!runtime.password) return page(runtime, '免登录模式', '<p>当前为仅限本机的免登录学习模式。</p>', true)
-  return documentPage('login', 'GUCCANG/LOGIN', `<main class="auth-page"><section class="login-container site-paper-panel">
+  return documentPage('login', 'GUCCANG/LOGIN', `<div class="background-animation" aria-hidden="true"></div><section class="login-container site-paper-panel">
     <div class="login-artifact" aria-hidden="true"><span class="site-symbol" data-symbol="account"></span><span class="site-status-mark">PRIVATE ENTRY</span></div>
     <h1 class="login-title">登录</h1><div class="login-tabs"><button class="tab-button active" type="button">账号密码</button><button class="tab-button" type="button" disabled>短信登录</button><button class="tab-button" type="button" disabled>注册账号</button></div>
-    <form method="post" action="/login"><div class="form-group"><label>账号</label><input name="username" placeholder="请输入账号" required autofocus autocomplete="username"></div><div class="form-group"><label>密码</label><input type="password" name="password" placeholder="请输入密码" required autocomplete="current-password"></div><button class="login-button" type="submit">登 录</button></form>
-  </section></main>`, uiScript)
+    <form class="login-form" method="post" action="/login"><div class="form-group"><label>账号</label><input name="username" placeholder="请输入账号" required autofocus autocomplete="username"><span class="icon" aria-hidden="true">♟</span></div><div class="form-group"><label>密码</label><input type="password" name="password" placeholder="请输入密码" required autocomplete="current-password"><span class="icon" aria-hidden="true">▣</span></div><button class="login-button" type="submit">登 录</button></form>
+  </section>`, uiScript)
 }
 
 function sharePage(runtime: Runtime, title: string, url: string, days: number) {
@@ -714,6 +777,12 @@ function formatClock(value: string) {
   return escapeHtml(date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }))
 }
 
+function formatBytes(value: number) {
+  if (value < 1024) return `${value} B`
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
+  return `${(value / 1024 / 1024).toFixed(1)} MB`
+}
+
 function parseAccess(value: string | null): BlogAccess | undefined {
   return value === 'private' || value === 'public' || value === 'protected' ? value : undefined
 }
@@ -742,6 +811,12 @@ function requireMutation(runtime: Runtime, req: IncomingMessage) {
 function verifyOrigin(req: IncomingMessage) {
   const origin = req.headers.origin
   if (!origin) return
+  if (origin === 'null') {
+    try {
+      if (isLoopback(new URL(`http://${req.headers.host ?? ''}`).hostname)) return
+    } catch {}
+    throw new HttpError(403, '拒绝来源不明的非本机写操作')
+  }
   let host: string
   try {
     host = new URL(origin).host
