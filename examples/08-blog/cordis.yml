@@ -33,7 +33,7 @@
   name: '@cordisjs/example-blog-web-ui'
   config:
     host: 127.0.0.1
-    port: 3000
+    port: 3210
     pageSize: 10
     shareDays: 7
     # 图片和小文件保存在 data/media；data 已从 HMR 监听中排除。
